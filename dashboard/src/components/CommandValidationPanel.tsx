@@ -75,102 +75,90 @@ export function CommandValidationPanel({
     (parsedCommand.confirmation_required || evaluation.isValid);
 
   return (
-    <section className="vx-panel" aria-labelledby="vx-validation-heading">
-      <div className="vx-panel-header">
-        <div className="vx-panel-heading">
-          <h2 id="vx-validation-heading" className="vx-panel-title">
-            Command &amp; Validation
-          </h2>
-          <span className="vx-tag vx-tag-muted">
-            {executionMode === "mock_arena" ? "Mock Arena" : "Advisory Only"}
-          </span>
-        </div>
+    <section className="vx-command-section" aria-labelledby="vx-validation-heading">
+      <div className="vx-section-header">
+        <h2 id="vx-validation-heading" className="vx-section-title">
+          Parsed Command
+        </h2>
         <span className={`vx-validation-badge ${badgeClass}`} role="status" aria-live="polite">
           {displayStatus}
         </span>
       </div>
 
-      <div className="vx-validation-rows">
-        {parsedCommand && (parsedCommand.proposed_transcript || canConfirmMockExecute) && (
-          <div className="vx-val-item vx-correction-box">
-            <div className="vx-correction-head">
-              <span className="vx-field-label">
-                {parsedCommand.proposed_transcript
-                  ? "Proposed Safe Correction"
-                  : "Mock Arena Execution Gate"}
-              </span>
-              {canConfirmMockExecute && (
-                <button
-                  type="button"
-                  className="vx-confirm-btn"
-                  onClick={onConfirmCorrection}
-                  disabled={isBusy}
-                >
-                  {parsedCommand.confirmation_required
-                    ? "Confirm Interpretation"
-                    : "Confirm & Execute"}
-                </button>
-              )}
-              {correctionConfirmed && executionOutcome?.executed && (
-                <span className="vx-confirmed-pill">Executed</span>
-              )}
-            </div>
-            {parsedCommand.proposed_transcript && (
+      {parsedCommand && (parsedCommand.proposed_transcript || canConfirmMockExecute) && (
+        <div className="vx-correction-box">
+          {parsedCommand.proposed_transcript && (
+            <div className="vx-correction-copy">
+              <span className="vx-field-label">Proposed Correction</span>
               <p className="vx-val-value">&ldquo;{parsedCommand.proposed_transcript}&rdquo;</p>
-            )}
-            {parsedCommand.corrections.map((c, i) => (
-              <p key={i} className="vx-val-reason">
-                {c.original_phrase} → {c.proposed_phrase} ({c.reason})
-              </p>
-            ))}
-          </div>
-        )}
-
-        <div className="vx-entity-grid" aria-label="Parsed command breakdown">
-          <div className="vx-val-item">
-            <span className="vx-field-label">Card</span>
-            <p className="vx-val-value">{evaluation.hasCommand ? evaluation.cardName : "--"}</p>
-          </div>
-          <div className="vx-val-item">
-            <span className="vx-field-label">Action</span>
-            <p className="vx-val-value">{primaryAction ? primaryAction.action : "--"}</p>
-          </div>
-          <div className="vx-val-item">
-            <span className="vx-field-label">Lane / Side</span>
-            <p className="vx-val-value">
-              {primaryAction ? primaryAction.target_side : "--"}
-            </p>
-          </div>
-          <div className="vx-val-item">
-            <span className="vx-field-label">Location</span>
-            <p className="vx-val-value">{evaluation.hasCommand ? evaluation.targetLabel : "--"}</p>
-          </div>
-        </div>
-
-        {parsedCommand && parsedCommand.actions.length > 1 && (
-          <div className="vx-val-item">
-            <span className="vx-field-label">
-              Queued Actions ({parsedCommand.actions.length})
-            </span>
-            <div className="vx-actions-list">
-              {parsedCommand.actions.map((act, idx) => (
-                <div key={idx} className="vx-action-chip">
-                  <span>
-                    <strong>{act.action}</strong>
-                    {act.card ? ` • ${act.card}` : ""}
-                    {act.target_phrase ? ` → ${act.target_phrase}` : ""}
-                  </span>
-                  <span className="vx-action-conf">
-                    {act.target_type}/{act.target_side} ({Math.round(act.confidence * 100)}%)
-                  </span>
-                </div>
+              {parsedCommand.corrections.map((c, i) => (
+                <p key={i} className="vx-val-reason">
+                  {c.original_phrase} → {c.proposed_phrase} ({c.reason})
+                </p>
               ))}
             </div>
-          </div>
-        )}
+          )}
 
+          {canConfirmMockExecute && (
+            <button
+              type="button"
+              className="vx-confirm-btn vx-confirm-primary"
+              onClick={onConfirmCorrection}
+              disabled={isBusy}
+            >
+              {parsedCommand.confirmation_required
+                ? "Confirm Interpretation"
+                : "Confirm & Execute"}
+            </button>
+          )}
+          {correctionConfirmed && executionOutcome?.executed && (
+            <span className="vx-confirmed-pill">Executed</span>
+          )}
+        </div>
+      )}
+
+      <div className="vx-entity-grid" aria-label="Parsed command breakdown">
+        <div className="vx-entity-cell">
+          <span className="vx-field-label">Card</span>
+          <p className="vx-val-value">{evaluation.hasCommand ? evaluation.cardName : "--"}</p>
+        </div>
+        <div className="vx-entity-cell">
+          <span className="vx-field-label">Action</span>
+          <p className="vx-val-value">{primaryAction ? primaryAction.action : "--"}</p>
+        </div>
+        <div className="vx-entity-cell">
+          <span className="vx-field-label">Lane / Side</span>
+          <p className="vx-val-value">{primaryAction ? primaryAction.target_side : "--"}</p>
+        </div>
+        <div className="vx-entity-cell">
+          <span className="vx-field-label">Location</span>
+          <p className="vx-val-value">{evaluation.hasCommand ? evaluation.targetLabel : "--"}</p>
+        </div>
+      </div>
+
+      {parsedCommand && parsedCommand.actions.length > 1 && (
+        <div className="vx-multi-actions">
+          <span className="vx-field-label">Queued ({parsedCommand.actions.length})</span>
+          <div className="vx-actions-list">
+            {parsedCommand.actions.map((act, idx) => (
+              <div key={idx} className="vx-action-chip">
+                <span>
+                  <strong>{act.action}</strong>
+                  {act.card ? ` • ${act.card}` : ""}
+                  {act.target_phrase ? ` → ${act.target_phrase}` : ""}
+                </span>
+                <span className="vx-action-conf">
+                  {act.target_type}/{act.target_side} ({Math.round(act.confidence * 100)}%)
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {(executionOutcome || pipelineError || evaluation.hasCommand) && (
         <div
-          className={`vx-val-item vx-suggested-box ${
+          className={`vx-feedback-line ${
             executionOutcome?.executed
               ? "is-outcome-ok"
               : executionOutcome && !executionOutcome.decision.valid
@@ -178,15 +166,6 @@ export function CommandValidationPanel({
                 : ""
           }`}
         >
-          <span className="vx-field-label">
-            {executionOutcome
-              ? executionOutcome.executed
-                ? "Mock Arena Execution"
-                : executionOutcome.blocked_by_safety_policy
-                  ? "Advisory Only (Not Executed)"
-                  : "Validation Rejection Reason"
-              : "Execution & Safety Feedback"}
-          </span>
           <p className="vx-val-suggested">
             {executionOutcome ? executionOutcome.message : evaluation.suggestedAction}
           </p>
@@ -199,7 +178,7 @@ export function CommandValidationPanel({
             </p>
           )}
         </div>
-      </div>
+      )}
     </section>
   );
 }

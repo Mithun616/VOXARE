@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type {
+  ArenaSurface,
   BackendStatus,
   ExecutionMode,
   ExecutionOutcome,
@@ -15,6 +16,7 @@ import { CardHand } from "./arena/CardHand";
 import { ElixirBar } from "./arena/ElixirBar";
 
 interface MockArenaStageProps {
+  arenaSurface: ArenaSurface;
   executionMode: ExecutionMode;
   backendStatus: BackendStatus;
   arenaState: MockArenaState | null;
@@ -30,9 +32,8 @@ interface MockArenaStageProps {
   onResetArena: () => void;
 }
 
-type StageSurface = "arena" | "screenshot";
-
 export function MockArenaStage({
+  arenaSurface,
   executionMode,
   backendStatus,
   arenaState,
@@ -47,13 +48,11 @@ export function MockArenaStage({
   onSelectScenario,
   onResetArena,
 }: MockArenaStageProps) {
-  const [surface, setSurface] = useState<StageSurface>("arena");
   const [selectedSlotCard, setSelectedSlotCard] = useState<string | null>(null);
 
   const isMockMode = executionMode === "mock_arena";
   const isLiveMockConnected = isMockMode && arenaState !== null && backendStatus === "connected";
 
-  // Check if the currently parsed command fails due to elixir cost vs current elixir
   const requestedCardObj = displayScenario.cards.find(
     (c) => c.name.toLowerCase() === validation.cardName.toLowerCase()
   );
@@ -68,45 +67,14 @@ export function MockArenaStage({
       <div className="vx-stage-topbar">
         <div className="vx-stage-title-group">
           <h2 id="vx-arena-heading" className="vx-stage-title">
-            {isMockMode ? "VOXARE Mock Arena" : "Advisory Reference Arena"}
+            {isMockMode ? "Mock Arena" : "Advisory Reference"}
           </h2>
-          <span
-            className={`vx-tag ${
-              isLiveMockConnected ? "vx-tag-green" : isMockMode ? "vx-tag-muted" : "vx-tag-blue"
-            }`}
-          >
-            {isLiveMockConnected
-              ? "In-Memory Backend State"
-              : isMockMode
-                ? backendStatus === "connected"
-                  ? "Arena State Unavailable (Restart Backend)"
-                  : "Offline Placeholder (Backend Disconnected)"
-                : "Read-Only Sample Reference"}
-          </span>
+          {!isMockMode && (
+            <span className="vx-mode-subtle-note">Read-Only</span>
+          )}
         </div>
 
         <div className="vx-stage-actions">
-          <div className="vx-surface-tabs" role="tablist" aria-label="Arena surface view">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={surface === "arena"}
-              className={`vx-surface-tab ${surface === "arena" ? "active" : ""}`}
-              onClick={() => setSurface("arena")}
-            >
-              Tactical Arena
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={surface === "screenshot"}
-              className={`vx-surface-tab ${surface === "screenshot" ? "active" : ""}`}
-              onClick={() => setSurface("screenshot")}
-            >
-              Reference Frame
-            </button>
-          </div>
-
           {!isMockMode && (
             <select
               className="vx-select"
@@ -136,7 +104,7 @@ export function MockArenaStage({
       </div>
 
       <div className="vx-stage-viewport">
-        {surface === "arena" ? (
+        {arenaSurface === "arena" ? (
           <ArenaBattlefield
             isMockMode={isMockMode}
             isLiveMockConnected={isLiveMockConnected}

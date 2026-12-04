@@ -105,3 +105,18 @@ def test_cors_allows_local_dashboard_and_avoids_wildcard() -> None:
 
     resp_untrusted = client.get("/health", headers={"Origin": "https://evil.example.com"})
     assert resp_untrusted.headers.get("access-control-allow-origin") is None
+
+
+def test_command_parser_unexpected_error_returns_structured_json(monkeypatch) -> None:
+    """Unexpected parser failures must log server-side and return safe structured JSON."""
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("secret-internal-trace")
+
+    monkeypatch.setattr("backend.main.parse_gaming_command", _boom)
+    client = TestClient(app)
+    resp = client.post("/api/commands/parse", json={"transcript": "knight left bridge"})
+    assert resp.status_code == 500
+    body = resp.json()
+    assert body["error_code"] == "command_parser_failed"
+    assert "secret-internal-trace" not in body["detail"]

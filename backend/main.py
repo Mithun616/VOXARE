@@ -364,13 +364,23 @@ async def benchmark_speech_engines(
 
 
 @app.post("/api/commands/parse", response_model=CommandParseResponse, tags=["commands"])
-def parse_command(payload: CommandParseRequest) -> CommandParseResponse:
+def parse_command(payload: CommandParseRequest):
     """Parse a recognized voice transcript into structured Clash Royale commands."""
-    return parse_gaming_command(
-        payload.transcript,
-        asr_confidence=payload.asr_confidence,
-        min_confidence=payload.min_confidence,
-    )
+    try:
+        return parse_gaming_command(
+            payload.transcript,
+            asr_confidence=payload.asr_confidence,
+            min_confidence=payload.min_confidence,
+        )
+    except Exception:
+        logger.exception("Command parser raised an unexpected exception")
+        return JSONResponse(
+            status_code=500,
+            content={
+                "error_code": "command_parser_failed",
+                "detail": "Command parser encountered an unexpected internal error.",
+            },
+        )
 
 
 @app.get("/api/arena/state", response_model=MockArenaState, tags=["simulation"])
@@ -401,19 +411,29 @@ def reset_arena_state(
 def execute_pipeline(
     payload: PipelineExecuteRequest,
     router: SafeExecutionRouter = Depends(get_execution_router),
-) -> ExecutionOutcome:
+):
     """Parse, validate, and safely route a command to Mock Arena or read-only Advisory."""
-    parsed = parse_gaming_command(
-        payload.transcript,
-        asr_confidence=payload.asr_confidence,
-        min_confidence=payload.min_confidence,
-    )
-    return router.route_and_execute(
-        parsed=parsed,
-        execution_mode=payload.execution_mode,
-        external_state=payload.external_state,
-        allow_confirmed=payload.confirm_proposed,
-    )
+    try:
+        parsed = parse_gaming_command(
+            payload.transcript,
+            asr_confidence=payload.asr_confidence,
+            min_confidence=payload.min_confidence,
+        )
+        return router.route_and_execute(
+            parsed=parsed,
+            execution_mode=payload.execution_mode,
+            external_state=payload.external_state,
+            allow_confirmed=payload.confirm_proposed,
+        )
+    except Exception:
+        logger.exception("Execution pipeline raised an unexpected exception")
+        return JSONResponse(
+            status_code=500,
+            content={
+                "error_code": "pipeline_execution_failed",
+                "detail": "Execution pipeline encountered an unexpected internal error.",
+            },
+        )
 
 
 @app.post("/api/vision/analyze-hud", response_model=HudAnalysisResult, tags=["vision"])

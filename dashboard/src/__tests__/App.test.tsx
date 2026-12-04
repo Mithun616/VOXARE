@@ -843,4 +843,75 @@ describe("VOXARE Companion Dashboard", () => {
     expect(screen.getByText(/\[RuntimeError\] faster-whisper recognition failed/i)).toBeInTheDocument();
     expect(screen.getByText(/Conf: Not measured/i)).toBeInTheDocument();
   });
+
+  it("preserves recognized transcript and exposes expandable technical details if command parser returns HTTP 500", async () => {
+    vi.spyOn(audioRecorder.MicrophoneSession.prototype, "start").mockResolvedValue(undefined);
+    vi.spyOn(audioRecorder.MicrophoneSession.prototype, "stop").mockResolvedValue({
+      blob: new Blob([new Uint8Array(64)], { type: "audio/wav" }),
+      durationSeconds: 1.3,
+      rmsDbfs: -21.0,
+      peakDbfs: -7.0,
+      inputSampleRate: 48000,
+      resampler: "offline-audio-context",
+    });
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/health")) {
+        return new Response(
+          JSON.stringify({ status: "ok", service: "VOXARE", version: "0.2.0", environment: "dev" }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/speech/engines") || url.endsWith("/api/arena/state")) {
+        return createMockFetch({ arenaElixir: 8 })(input);
+      }
+      if (url.endsWith("/api/speech/transcribe")) {
+        return new Response(
+          JSON.stringify({
+            status: "success",
+            text: "Deploy Knight at left bridge",
+            engine: "vosk",
+            confidence: 0.88,
+            duration_ms: 290,
+            audio_duration_seconds: 1.3,
+            message: "ok",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/commands/parse")) {
+        return new Response(
+          JSON.stringify({
+            error_code: "command_parser_failed",
+            detail: "Simulated backend failure",
+          }),
+          { status: 500, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByText("8/10")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /Start microphone recording/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Stop recording/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Couldn't understand this command\. Please try again\./i)).toBeInTheDocument();
+    });
+    // Recognized transcript remains visibly displayed
+    expect(screen.getByText(/"Deploy Knight at left bridge"/i)).toBeInTheDocument();
+    // Technical details available cleanly for debugging
+    expect(screen.getByText(/Command parser failed \(HTTP 500\): \[command_parser_failed\] Simulated backend failure/i)).toBeInTheDocument();
+
+    // Activity log is collapsed by default and toggles cleanly
+    const activityToggle = screen.getByRole("button", { name: /Activity Log/i });
+    expect(activityToggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(activityToggle);
+    expect(activityToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("list", { name: /Recent activity events/i })).toBeInTheDocument();
+  });
 });

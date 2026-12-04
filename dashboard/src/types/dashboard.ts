@@ -4,6 +4,15 @@ export type VoiceCaptureState = "idle" | "listening" | "processing" | "error";
 
 export type VoiceMode = "transcribe" | "benchmark";
 
+export type WorkspaceView = "arena" | "benchmark";
+
+export type ArenaSurface = "arena" | "screenshot";
+
+export interface ParserErrorInfo {
+  friendly: string;
+  technical: string;
+}
+
 export type TranscribeEngineChoice = "auto" | "faster-whisper" | "vosk" | "web-speech";
 
 export type SpeechLocaleChoice = "en-US" | "en-IN";

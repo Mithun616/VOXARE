@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityLog } from "./components/ActivityLog";
+import { BenchmarkView } from "./components/BenchmarkView";
 import { CommandValidationPanel } from "./components/CommandValidationPanel";
 import { Header } from "./components/Header";
 import { MockArenaStage } from "./components/MockArenaStage";
@@ -13,6 +14,7 @@ import {
 } from "./data/sampleData";
 import type {
   ActivityEvent,
+  ArenaSurface,
   BackendStatus,
   BenchmarkResponse,
   CommandParseResponse,
@@ -20,12 +22,13 @@ import type {
   ExecutionOutcome,
   HealthResponse,
   MockArenaState,
+  ParserErrorInfo,
   SpeechEnginesResponse,
   SpeechLocaleChoice,
   TranscribeEngineChoice,
   TranscriptionResponse,
   VoiceCaptureState,
-  VoiceMode,
+  WorkspaceView,
 } from "./types/dashboard";
 import { MicrophoneSession, mapMicrophoneError } from "./utils/audioRecorder";
 import { WebSpeechSession, isWebSpeechSupported } from "./utils/webSpeechRecognizer";
@@ -34,12 +37,24 @@ function currentTimeString(): string {
   return new Date().toLocaleTimeString("en-GB", { hour12: false });
 }
 
+class CommandParseError extends Error {
+  readonly technicalDetails: string;
+
+  constructor(technicalDetails: string) {
+    super(technicalDetails);
+    this.name = "CommandParseError";
+    this.technicalDetails = technicalDetails;
+  }
+}
+
 export function App() {
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("checking");
   const [healthInfo, setHealthInfo] = useState<HealthResponse | null>(null);
   const [enginesInfo, setEnginesInfo] = useState<SpeechEnginesResponse | null>(null);
   const [lastChecked, setLastChecked] = useState<string | null>(null);
 
+  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>("arena");
+  const [arenaSurface, setArenaSurface] = useState<ArenaSurface>("arena");
   const [executionMode, setExecutionMode] = useState<ExecutionMode>("mock_arena");
   const [arenaState, setArenaState] = useState<MockArenaState | null>(null);
   const [executionOutcome, setExecutionOutcome] = useState<ExecutionOutcome | null>(null);
@@ -48,7 +63,6 @@ export function App() {
 
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>(SAMPLE_SCENARIOS[0].id);
   const [showRegionOverlays, setShowRegionOverlays] = useState<boolean>(true);
-  const [voiceMode, setVoiceMode] = useState<VoiceMode>("transcribe");
   const webSpeechSupported = useMemo(() => isWebSpeechSupported(), []);
   const [engineChoice, setEngineChoice] = useState<TranscribeEngineChoice>(() =>
     webSpeechSupported ? "web-speech" : "auto"
@@ -72,6 +86,7 @@ export function App() {
   const [benchmarkResult, setBenchmarkResult] = useState<BenchmarkResponse | null>(null);
 
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [parserError, setParserError] = useState<ParserErrorInfo | null>(null);
   const [canFallbackOffline, setCanFallbackOffline] = useState<boolean>(false);
   const [transcriptionDurationMs, setTranscriptionDurationMs] = useState<number | null>(null);
   const [audioDurationSeconds, setAudioDurationSeconds] = useState<number | null>(null);
@@ -82,6 +97,8 @@ export function App() {
   const recordStartMsRef = useRef<number>(0);
   const animTimerRef = useRef<number | null>(null);
   const isPipelineBusyRef = useRef<boolean>(false);
+
+  const voiceMode = workspaceView === "benchmark" ? "benchmark" : "transcribe";
 
   const activeScenario = useMemo(
     () => SAMPLE_SCENARIOS.find((s) => s.id === selectedScenarioId) ?? SAMPLE_SCENARIOS[0],
@@ -234,6 +251,8 @@ export function App() {
       const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
       setPipelineError(null);
 
+      const boundedTranscript = transcript.trim().slice(0, 500);
+
       const externalState =
         executionMode === "advisory_only"
           ? {
@@ -251,7 +270,7 @@ export function App() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            transcript,
+            transcript: boundedTranscript,
             asr_confidence: confidence,
             execution_mode: executionMode,
             confirm_proposed: confirmProposed,
@@ -298,26 +317,74 @@ export function App() {
       const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
       setExecutionOutcome(null);
       setPipelineError(null);
-      const res = await fetch(`${apiBase}/api/commands/parse`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ transcript, asr_confidence: confidence }),
-      });
-      if (!res.ok) {
-        throw new Error(`Command parser failed (HTTP ${res.status})`);
+      setParserError(null);
+
+      const boundedTranscript = transcript.trim().slice(0, 500);
+
+      let res: Response;
+      try {
+        res = await fetch(`${apiBase}/api/commands/parse`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ transcript: boundedTranscript, asr_confidence: confidence }),
+        });
+      } catch (err) {
+        const networkMsg = err instanceof Error ? err.message : "Network request failed";
+        throw new CommandParseError(`Could not reach /api/commands/parse: ${networkMsg}`);
       }
+
+      if (!res.ok) {
+        let serverDetail = res.statusText || "Server error";
+        try {
+          const errJson = (await res.json()) as { detail?: unknown; error_code?: unknown };
+          if (typeof errJson.detail === "string" && errJson.detail) {
+            serverDetail = errJson.detail;
+          } else if (errJson.detail) {
+            serverDetail = JSON.stringify(errJson.detail);
+          }
+          if (typeof errJson.error_code === "string" && errJson.error_code) {
+            serverDetail = `[${errJson.error_code}] ${serverDetail}`;
+          }
+        } catch {
+          // Vite proxy may return empty/HTML body on HTTP 500 when backend is unreachable
+          if (res.status === 500) {
+            serverDetail = "Backend unavailable or returned an empty HTTP 500 response.";
+          }
+        }
+        throw new CommandParseError(`Command parser failed (HTTP ${res.status}): ${serverDetail}`);
+      }
+
       const parsed = (await res.json()) as CommandParseResponse;
       setParsedCommand(parsed);
       setCorrectionConfirmed(false);
 
-      // Priority 5: In Advisory Only mode, obtain read-only recommendation safely without execution.
-      // In Mock Arena mode, ALWAYS await explicit user confirmation before executing!
       if (executionMode === "advisory_only") {
-        await executeThroughPipeline(transcript, confidence, false);
+        await executeThroughPipeline(boundedTranscript, confidence, false);
       }
       return parsed;
     },
     [executionMode, executeThroughPipeline]
+  );
+
+  const handleParserFailure = useCallback(
+    (err: unknown) => {
+      const technical =
+        err instanceof CommandParseError
+          ? err.technicalDetails
+          : err instanceof Error
+            ? err.message
+            : "Unknown command parser failure.";
+      setParsedCommand(null);
+      setExecutionOutcome(null);
+      setCorrectionConfirmed(false);
+      setParserError({
+        friendly: "Couldn't understand this command. Please try again.",
+        technical,
+      });
+      setCaptureState("error");
+      appendEvent("validation", `Parser error (transcript kept): ${technical}`);
+    },
+    [appendEvent]
   );
 
   const handleResetArena = async () => {
@@ -361,6 +428,7 @@ export function App() {
   const handleStartRecording = async () => {
     if (captureState === "listening" || captureState === "processing") return;
     setVoiceError(null);
+    setParserError(null);
     setCanFallbackOffline(false);
     setInterimText("");
     setMicSignalDbfs(null);
@@ -401,9 +469,7 @@ export function App() {
             appendEvent("validation", `Parser status: ${parsed.status} (${parsed.actions.length} action).`);
             setCaptureState("idle");
           } catch (err) {
-            const msg = err instanceof Error ? err.message : "Failed to parse Web Speech transcript.";
-            setCaptureState("error");
-            setVoiceError(msg);
+            handleParserFailure(err);
           }
         },
         onError: (_code, message, fallbackFlag) => {
@@ -449,6 +515,7 @@ export function App() {
     micSessionRef.current = null;
     setCaptureState("processing");
     setVoiceError(null);
+    setParserError(null);
     setCanFallbackOffline(false);
 
     try {
@@ -495,8 +562,13 @@ export function App() {
 
         appendEvent("voice", `Benchmark completed (${bench.summary_note})`);
         if (rawText) {
-          const parsed = await parseTranscriptWithBackend(rawText, conf);
-          appendEvent("validation", `Parsed status=${parsed.status} for "${rawText}"`);
+          try {
+            const parsed = await parseTranscriptWithBackend(rawText, conf);
+            appendEvent("validation", `Parsed status=${parsed.status} for "${rawText}"`);
+          } catch (err) {
+            handleParserFailure(err);
+            return;
+          }
         } else {
           setParsedCommand(null);
           setExecutionOutcome(null);
@@ -551,9 +623,13 @@ export function App() {
         "voice",
         `Transcribed [${payload.engine}] (${payload.duration_ms.toFixed(0)} ms): "${payload.text}"`
       );
-      const parsed = await parseTranscriptWithBackend(payload.text, payload.confidence ?? null);
-      appendEvent("validation", `Parser status: ${parsed.status} (${parsed.actions.length} action).`);
-      setCaptureState("idle");
+      try {
+        const parsed = await parseTranscriptWithBackend(payload.text, payload.confidence ?? null);
+        appendEvent("validation", `Parser status: ${parsed.status} (${parsed.actions.length} action).`);
+        setCaptureState("idle");
+      } catch (err) {
+        handleParserFailure(err);
+      }
     } catch (err) {
       const message =
         err instanceof Error && err.message
@@ -603,6 +679,9 @@ export function App() {
 
       <div className="vx-app-shell">
         <Header
+          workspaceView={workspaceView}
+          arenaSurface={arenaSurface}
+          isVoiceBusy={isVoiceBusy}
           backendStatus={backendStatus}
           healthInfo={healthInfo}
           lastChecked={lastChecked}
@@ -610,6 +689,8 @@ export function App() {
           scenarios={SAMPLE_SCENARIOS}
           selectedScenarioId={activeScenario.id}
           showRegionOverlays={showRegionOverlays}
+          onWorkspaceViewChange={setWorkspaceView}
+          onArenaSurfaceChange={setArenaSurface}
           onModeSwitch={handleModeSwitch}
           onSelectScenario={handleSelectScenario}
           onToggleRegionOverlays={setShowRegionOverlays}
@@ -617,72 +698,92 @@ export function App() {
           onRefreshHealth={() => void checkBackendHealth(true)}
         />
 
-        <main id="vx-main" className="vx-game-workspace">
-          <div className="vx-arena-column">
-            <MockArenaStage
-              executionMode={executionMode}
-              backendStatus={backendStatus}
-              arenaState={arenaState}
-              activeScenario={activeScenario}
-              displayScenario={displayScenario}
-              regions={BATTLEFIELD_REFERENCE_REGIONS}
-              validation={validation}
-              executionOutcome={executionOutcome}
-              showRegionOverlays={showRegionOverlays}
-              animatingActionId={animatingActionId}
-              scenarios={SAMPLE_SCENARIOS}
-              onSelectScenario={handleSelectScenario}
-              onResetArena={() => void handleResetArena()}
-            />
-          </div>
+        {workspaceView === "arena" ? (
+          <main id="vx-main" className="vx-game-workspace">
+            <div className="vx-arena-column">
+              <MockArenaStage
+                arenaSurface={arenaSurface}
+                executionMode={executionMode}
+                backendStatus={backendStatus}
+                arenaState={arenaState}
+                activeScenario={activeScenario}
+                displayScenario={displayScenario}
+                regions={BATTLEFIELD_REFERENCE_REGIONS}
+                validation={validation}
+                executionOutcome={executionOutcome}
+                showRegionOverlays={showRegionOverlays}
+                animatingActionId={animatingActionId}
+                scenarios={SAMPLE_SCENARIOS}
+                onSelectScenario={handleSelectScenario}
+                onResetArena={() => void handleResetArena()}
+              />
+            </div>
 
-          <aside className="vx-assistant-sidebar" aria-label="Voice assistant and controls">
-            <VoiceCommandPanel
-              mode={voiceMode}
-              engineChoice={engineChoice}
-              speechLocale={speechLocale}
-              webSpeechSupported={webSpeechSupported}
+            <aside className="vx-assistant-sidebar" aria-label="Voice assistant and controls">
+              <div className="vx-assistant-card">
+                <VoiceCommandPanel
+                  engineChoice={engineChoice}
+                  speechLocale={speechLocale}
+                  webSpeechSupported={webSpeechSupported}
+                  captureState={captureState}
+                  waveformLevels={waveformLevels}
+                  recordingSeconds={recordingSeconds}
+                  activeEngineName={activeEngineName}
+                  interimText={interimText}
+                  recognizedText={recognizedText}
+                  errorMessage={voiceError}
+                  parserError={parserError}
+                  canFallbackOffline={canFallbackOffline}
+                  micSignalDbfs={micSignalDbfs}
+                  transcriptionDurationMs={transcriptionDurationMs}
+                  audioDurationSeconds={audioDurationSeconds}
+                  asrConfidence={asrConfidence}
+                  backendStatus={backendStatus}
+                  enginesInfo={enginesInfo}
+                  onEngineChoiceChange={setEngineChoice}
+                  onSpeechLocaleChange={setSpeechLocale}
+                  onFallbackToOffline={handleFallbackToOffline}
+                  onStartRecording={() => void handleStartRecording()}
+                  onStopRecording={() => void handleStopRecording()}
+                />
+
+                <CommandValidationPanel
+                  parsedCommand={parsedCommand}
+                  evaluation={validation}
+                  executionMode={executionMode}
+                  executionOutcome={executionOutcome}
+                  pipelineError={pipelineError}
+                  correctionConfirmed={correctionConfirmed}
+                  isBusy={isVoiceBusy}
+                  onConfirmCorrection={handleConfirmCorrection}
+                />
+
+                <ActivityLog events={activityEvents} />
+              </div>
+            </aside>
+          </main>
+        ) : (
+          <main id="vx-main" className="vx-benchmark-workspace">
+            <BenchmarkView
               captureState={captureState}
               waveformLevels={waveformLevels}
               recordingSeconds={recordingSeconds}
-              activeEngineName={activeEngineName}
-              interimText={interimText}
-              recognizedText={recognizedText}
-              errorMessage={voiceError}
-              canFallbackOffline={canFallbackOffline}
-              micSignalDbfs={micSignalDbfs}
-              transcriptionDurationMs={transcriptionDurationMs}
-              audioDurationSeconds={audioDurationSeconds}
-              asrConfidence={asrConfidence}
-              backendStatus={backendStatus}
-              enginesInfo={enginesInfo}
               expectedTranscript={expectedTranscript}
               saveSampleLocally={saveSampleLocally}
               benchmarkResult={benchmarkResult}
-              onModeChange={setVoiceMode}
-              onEngineChoiceChange={setEngineChoice}
-              onSpeechLocaleChange={setSpeechLocale}
-              onFallbackToOffline={handleFallbackToOffline}
+              parsedCommand={parsedCommand}
+              recognizedText={recognizedText}
+              errorMessage={voiceError}
+              parserError={parserError}
+              backendStatus={backendStatus}
+              enginesInfo={enginesInfo}
               onExpectedTranscriptChange={setExpectedTranscript}
               onSaveSampleChange={setSaveSampleLocally}
               onStartRecording={() => void handleStartRecording()}
               onStopRecording={() => void handleStopRecording()}
             />
-
-            <CommandValidationPanel
-              parsedCommand={parsedCommand}
-              evaluation={validation}
-              executionMode={executionMode}
-              executionOutcome={executionOutcome}
-              pipelineError={pipelineError}
-              correctionConfirmed={correctionConfirmed}
-              isBusy={isVoiceBusy}
-              onConfirmCorrection={handleConfirmCorrection}
-            />
-
-            <ActivityLog events={activityEvents} />
-          </aside>
-        </main>
+          </main>
+        )}
       </div>
     </div>
   );
