@@ -5,14 +5,17 @@ import type {
   VoiceCaptureState,
   VoiceMode,
 } from "../types/dashboard";
+import { WaveformVisualizer } from "./WaveformVisualizer";
 
 interface VoiceCommandPanelProps {
   mode: VoiceMode;
   captureState: VoiceCaptureState;
+  waveformLevels: number[];
   recognizedText: string;
   errorMessage: string | null;
   transcriptionDurationMs: number | null;
   audioDurationSeconds: number | null;
+  asrConfidence: number | null;
   backendStatus: BackendStatus;
   enginesInfo: SpeechEnginesResponse | null;
   expectedTranscript: string;
@@ -28,10 +31,12 @@ interface VoiceCommandPanelProps {
 export function VoiceCommandPanel({
   mode,
   captureState,
+  waveformLevels,
   recognizedText,
   errorMessage,
   transcriptionDurationMs,
   audioDurationSeconds,
+  asrConfidence,
   backendStatus,
   enginesInfo,
   expectedTranscript,
@@ -144,6 +149,8 @@ export function VoiceCommandPanel({
         </div>
       )}
 
+      <WaveformVisualizer captureState={captureState} levels={waveformLevels} />
+
       <div className="vx-mic-row">
         <button
           type="button"
@@ -189,7 +196,7 @@ export function VoiceCommandPanel({
 
         <div className="vx-transcript-box" aria-live="polite">
           <span className="vx-field-label">
-            {mode === "benchmark" ? "Vosk / Primary Raw Output" : "Original Recognized Transcript"}
+            {mode === "benchmark" ? "Vosk / Primary Raw Output" : "Recognized Transcript"}
           </span>
           <p className={`vx-transcript-text ${!recognizedText ? "is-placeholder" : ""}`}>
             {isListening
@@ -205,24 +212,22 @@ export function VoiceCommandPanel({
         </div>
       </div>
 
-      {(transcriptionDurationMs !== null || audioDurationSeconds !== null) &&
-        mode === "transcribe" && (
-          <div className="vx-speech-meta">
-            <span>
-              Engine: <strong>vosk</strong>
-            </span>
-            {audioDurationSeconds !== null && (
-              <span>
-                Clip: <strong>{audioDurationSeconds.toFixed(2)}s</strong>
-              </span>
-            )}
-            {transcriptionDurationMs !== null && (
-              <span>
-                Latency: <strong>{transcriptionDurationMs.toFixed(0)} ms</strong>
-              </span>
-            )}
-          </div>
-        )}
+      <div className="vx-live-metrics" aria-label="Live speech telemetry">
+        <div className="vx-metric-cell">
+          <span className="vx-field-label">Clip</span>
+          <strong>{audioDurationSeconds !== null ? `${audioDurationSeconds.toFixed(2)}s` : "—"}</strong>
+        </div>
+        <div className="vx-metric-cell">
+          <span className="vx-field-label">Latency</span>
+          <strong>
+            {transcriptionDurationMs !== null ? `${transcriptionDurationMs.toFixed(0)} ms` : "—"}
+          </strong>
+        </div>
+        <div className="vx-metric-cell">
+          <span className="vx-field-label">ASR Conf</span>
+          <strong>{asrConfidence !== null ? `${Math.round(asrConfidence * 100)}%` : "—"}</strong>
+        </div>
+      </div>
 
       {mode === "benchmark" && benchmarkResult && (
         <div className="vx-bench-results">

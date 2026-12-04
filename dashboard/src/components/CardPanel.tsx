@@ -14,8 +14,8 @@ export function CardPanel({ scenario, activeCardName, isMockArena = false }: Car
   const elixirTitle = isMockArena ? "Mock Arena Elixir" : "Sample Elixir";
 
   return (
-    <div className="vx-cards-block">
-      <div className="vx-elixir-box">
+    <div className="vx-hud-tray">
+      <div className="vx-elixir-panel">
         <div className="vx-elixir-head">
           <span className="vx-field-label">{elixirTitle}</span>
           <span className="vx-elixir-value">
@@ -35,15 +35,24 @@ export function CardPanel({ scenario, activeCardName, isMockArena = false }: Car
             <span key={idx} className={`vx-elixir-pip ${filled ? "filled" : ""}`} />
           ))}
         </div>
+        <div className="vx-next-row">
+          <span className={`vx-tag ${isMockArena ? "vx-tag-cyan" : "vx-tag-warn"}`}>
+            {badgeLabel}
+          </span>
+          <span className="vx-next-card">
+            Next: <strong>{scenario.nextCard.name}</strong> ({scenario.nextCard.elixirCost})
+          </span>
+        </div>
       </div>
 
-      <div className="vx-cards-grid">
+      <div className="vx-cards-row" role="list" aria-label="Active 4-card hand">
         {scenario.cards.map((card) => {
           const isSelected = card.name.toLowerCase() === activeCardName.toLowerCase();
           const affordable = scenario.elixir >= card.elixirCost;
           return (
             <div
               key={`${scenario.id}-slot-${card.slotIndex}`}
+              role="listitem"
               className={`vx-card-tile ${isSelected ? "is-selected" : ""} ${
                 !affordable ? "is-expensive" : ""
               }`}
@@ -54,20 +63,11 @@ export function CardPanel({ scenario, activeCardName, isMockArena = false }: Car
               </div>
               <div className="vx-card-meta">
                 <span>{card.category}</span>
-                <span>{affordable ? "Ready" : "Low"}</span>
+                <span>{affordable ? "Ready" : `Need +${card.elixirCost - Math.floor(scenario.elixir)}`}</span>
               </div>
             </div>
           );
         })}
-      </div>
-
-      <div className="vx-next-row">
-        <span className={`vx-tag ${isMockArena ? "vx-tag-cyan" : "vx-tag-warn"}`}>
-          {badgeLabel}
-        </span>
-        <span className="vx-next-card">
-          Next: <strong>{scenario.nextCard.name}</strong> ({scenario.nextCard.elixirCost})
-        </span>
       </div>
     </div>
   );

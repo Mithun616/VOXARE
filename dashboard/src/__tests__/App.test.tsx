@@ -104,13 +104,15 @@ describe("VOXARE Companion Dashboard", () => {
     vi.unstubAllGlobals();
   });
 
-  it("renders accessible landmarks, skip link, and connects to Mock Arena state", async () => {
+  it("renders accessible landmarks, tagline, skip link, and Mock Arena battlefield state", async () => {
     vi.stubGlobal("fetch", createMockFetch({ arenaElixir: 8 }));
     render(<App />);
 
     expect(screen.getByRole("link", { name: /skip to main controls/i })).toBeInTheDocument();
     expect(screen.getByRole("banner")).toBeInTheDocument();
     expect(screen.getByRole("main")).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: /voice assistant and controls/i })).toBeInTheDocument();
+    expect(screen.getByText(/Speak • Plan • Play/i)).toBeInTheDocument();
 
     await waitFor(() => {
       expect(screen.getByText(/Mock Arena Elixir/i)).toBeInTheDocument();
@@ -120,6 +122,31 @@ describe("VOXARE Companion Dashboard", () => {
       "aria-selected",
       "true"
     );
+
+    // Arena towers, bridges, lanes, and waveform present
+    expect(screen.getByText(/Opp\. Left Princess/i)).toBeInTheDocument();
+    expect(screen.getByText(/Opp\. Right Princess/i)).toBeInTheDocument();
+    expect(screen.getByText(/Left Bridge/i)).toBeInTheDocument();
+    expect(screen.getByText(/Right Bridge/i)).toBeInTheDocument();
+    expect(screen.getByText(/Left Lane/i)).toBeInTheDocument();
+    expect(screen.getByText(/Right Lane/i)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /Microphone audio waveform/i })).toBeInTheDocument();
+  });
+
+  it("opens dashboard settings drawer and toggles between Tactical Arena and Reference Frame", async () => {
+    vi.stubGlobal("fetch", createMockFetch({ arenaElixir: 8 }));
+    render(<App />);
+
+    const settingsBtn = await screen.findByRole("button", { name: /Dashboard settings/i });
+    expect(settingsBtn).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(settingsBtn);
+    expect(settingsBtn).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("region", { name: /Dashboard settings/i })).toBeInTheDocument();
+
+    const refTab = screen.getByRole("tab", { name: /Reference Frame/i });
+    fireEvent.click(refTab);
+    expect(refTab).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByLabelText(/Battlefield reference annotations/i)).toBeInTheDocument();
   });
 
   it("switches cleanly between Mock Arena and Advisory Only read-only mode", async () => {

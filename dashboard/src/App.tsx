@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityLog } from "./components/ActivityLog";
-import { BattlefieldPanel } from "./components/BattlefieldPanel";
-import { CardPanel } from "./components/CardPanel";
 import { CommandValidationPanel } from "./components/CommandValidationPanel";
 import { Header } from "./components/Header";
+import { MockArenaStage } from "./components/MockArenaStage";
 import { VoiceCommandPanel } from "./components/VoiceCommandPanel";
 import {
   BATTLEFIELD_REFERENCE_REGIONS,
@@ -44,9 +43,12 @@ export function App() {
   const [pipelineError, setPipelineError] = useState<string | null>(null);
 
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>(SAMPLE_SCENARIOS[0].id);
+  const [showRegionOverlays, setShowRegionOverlays] = useState<boolean>(true);
   const [voiceMode, setVoiceMode] = useState<VoiceMode>("transcribe");
   const [captureState, setCaptureState] = useState<VoiceCaptureState>("idle");
+  const [waveformLevels, setWaveformLevels] = useState<number[]>([]);
   const [recognizedText, setRecognizedText] = useState<string>("");
+  const [asrConfidence, setAsrConfidence] = useState<number | null>(null);
   const [parsedCommand, setParsedCommand] = useState<CommandParseResponse | null>(null);
   const [correctionConfirmed, setCorrectionConfirmed] = useState<boolean>(false);
 
@@ -173,7 +175,7 @@ export function App() {
   const executeThroughPipeline = useCallback(
     async (
       transcript: string,
-      asrConfidence: number | null,
+      confidence: number | null,
       confirmProposed: boolean
     ): Promise<ExecutionOutcome | null> => {
       const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
@@ -197,7 +199,7 @@ export function App() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             transcript,
-            asr_confidence: asrConfidence,
+            asr_confidence: confidence,
             execution_mode: executionMode,
             confirm_proposed: confirmProposed,
             external_state: externalState,
@@ -228,12 +230,12 @@ export function App() {
   );
 
   const parseTranscriptWithBackend = useCallback(
-    async (transcript: string, asrConfidence: number | null = null) => {
+    async (transcript: string, confidence: number | null = null) => {
       const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
       const res = await fetch(`${apiBase}/api/commands/parse`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ transcript, asr_confidence: asrConfidence }),
+        body: JSON.stringify({ transcript, asr_confidence: confidence }),
       });
       if (!res.ok) {
         throw new Error(`Command parser failed (HTTP ${res.status})`);
@@ -241,7 +243,7 @@ export function App() {
       const parsed = (await res.json()) as CommandParseResponse;
       setParsedCommand(parsed);
       setCorrectionConfirmed(false);
-      await executeThroughPipeline(transcript, asrConfidence, false);
+      await executeThroughPipeline(transcript, confidence, false);
       return parsed;
     },
     [executeThroughPipeline]
@@ -283,11 +285,12 @@ export function App() {
 
   const handleStartRecording = async () => {
     setVoiceError(null);
+    setWaveformLevels([]);
     const session = new MicrophoneSession();
     micSessionRef.current = session;
 
     try {
-      await session.start();
+      await session.start((levels) => setWaveformLevels(levels));
       setCaptureState("listening");
       appendEvent("voice", `Microphone recording started (${voiceMode} mode)...`);
     } catch (err) {
@@ -310,6 +313,7 @@ export function App() {
     try {
       const { blob, durationSeconds } = await session.stop();
       setAudioDurationSeconds(durationSeconds);
+      setWaveformLevels([]);
 
       const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
       const formData = new FormData();
@@ -340,12 +344,15 @@ export function App() {
 
         const primaryHit = bench.results.find((r) => r.raw_transcript.trim()) ?? bench.results[0];
         const rawText = primaryHit?.raw_transcript ?? "";
+        const conf = primaryHit?.confidence ?? null;
         setRecognizedText(rawText);
+        setAsrConfidence(conf);
+        setTranscriptionDurationMs(primaryHit?.latency_ms ?? null);
         setCaptureState("idle");
 
         appendEvent("voice", `Benchmark completed (${bench.summary_note})`);
         if (rawText) {
-          const parsed = await parseTranscriptWithBackend(rawText, primaryHit?.confidence ?? null);
+          const parsed = await parseTranscriptWithBackend(rawText, conf);
           appendEvent("validation", `Parsed status=${parsed.status} for "${rawText}"`);
         } else {
           setParsedCommand(null);
@@ -373,6 +380,7 @@ export function App() {
       }
 
       setTranscriptionDurationMs(payload.duration_ms);
+      setAsrConfidence(payload.confidence ?? null);
 
       if (!response.ok) {
         setCaptureState("error");
@@ -405,6 +413,7 @@ export function App() {
           ? err.message
           : "Failed to process or transcribe audio.";
       setCaptureState("error");
+      setWaveformLevels([]);
       setVoiceError(message);
       appendEvent("voice", `Speech error: ${message}`);
     }
@@ -430,124 +439,78 @@ export function App() {
   };
 
   return (
-    <div className="vx-companion-frame">
+    <div className="vx-app-frame">
       <a href="#vx-main" className="vx-skip-link">
         Skip to main controls
       </a>
-      <div className="vx-companion-shell">
+
+      <div className="vx-app-shell">
         <Header
           backendStatus={backendStatus}
           healthInfo={healthInfo}
           lastChecked={lastChecked}
+          executionMode={executionMode}
+          scenarios={SAMPLE_SCENARIOS}
+          selectedScenarioId={activeScenario.id}
+          showRegionOverlays={showRegionOverlays}
+          onModeSwitch={handleModeSwitch}
+          onSelectScenario={handleSelectScenario}
+          onToggleRegionOverlays={setShowRegionOverlays}
+          onResetArena={() => void handleResetArena()}
           onRefreshHealth={() => void checkBackendHealth(true)}
         />
 
-        <main id="vx-main" className="vx-companion-stack">
-          <VoiceCommandPanel
-            mode={voiceMode}
-            captureState={captureState}
-            recognizedText={recognizedText}
-            errorMessage={voiceError}
-            transcriptionDurationMs={transcriptionDurationMs}
-            audioDurationSeconds={audioDurationSeconds}
-            backendStatus={backendStatus}
-            enginesInfo={enginesInfo}
-            expectedTranscript={expectedTranscript}
-            saveSampleLocally={saveSampleLocally}
-            benchmarkResult={benchmarkResult}
-            onModeChange={setVoiceMode}
-            onExpectedTranscriptChange={setExpectedTranscript}
-            onSaveSampleChange={setSaveSampleLocally}
-            onStartRecording={() => void handleStartRecording()}
-            onStopRecording={() => void handleStopRecording()}
-          />
+        <main id="vx-main" className="vx-game-workspace">
+          <div className="vx-arena-column">
+            <MockArenaStage
+              executionMode={executionMode}
+              backendStatus={backendStatus}
+              arenaState={arenaState}
+              activeScenario={activeScenario}
+              displayScenario={displayScenario}
+              regions={BATTLEFIELD_REFERENCE_REGIONS}
+              validation={validation}
+              showRegionOverlays={showRegionOverlays}
+              scenarios={SAMPLE_SCENARIOS}
+              onSelectScenario={handleSelectScenario}
+              onResetArena={() => void handleResetArena()}
+            />
+          </div>
 
-          <section className="vx-panel" aria-labelledby="vx-context-heading">
-            <div className="vx-panel-header">
-              <div className="vx-panel-heading">
-                <h2 id="vx-context-heading" className="vx-panel-title">
-                  Game Context
-                </h2>
-                <span className="vx-tag vx-tag-cyan">
-                  {isUsingMockArena ? "Mock Arena" : "Sample + Ref"}
-                </span>
-              </div>
+          <aside className="vx-assistant-sidebar" aria-label="Voice assistant and controls">
+            <VoiceCommandPanel
+              mode={voiceMode}
+              captureState={captureState}
+              waveformLevels={waveformLevels}
+              recognizedText={recognizedText}
+              errorMessage={voiceError}
+              transcriptionDurationMs={transcriptionDurationMs}
+              audioDurationSeconds={audioDurationSeconds}
+              asrConfidence={asrConfidence}
+              backendStatus={backendStatus}
+              enginesInfo={enginesInfo}
+              expectedTranscript={expectedTranscript}
+              saveSampleLocally={saveSampleLocally}
+              benchmarkResult={benchmarkResult}
+              onModeChange={setVoiceMode}
+              onExpectedTranscriptChange={setExpectedTranscript}
+              onSaveSampleChange={setSaveSampleLocally}
+              onStartRecording={() => void handleStartRecording()}
+              onStopRecording={() => void handleStopRecording()}
+            />
 
-              <select
-                className="vx-select"
-                aria-label="Select sample screenshot"
-                value={activeScenario.id}
-                onChange={(e) => handleSelectScenario(e.target.value)}
-              >
-                {SAMPLE_SCENARIOS.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <CommandValidationPanel
+              parsedCommand={parsedCommand}
+              evaluation={validation}
+              executionMode={executionMode}
+              executionOutcome={executionOutcome}
+              pipelineError={pipelineError}
+              correctionConfirmed={correctionConfirmed}
+              onConfirmCorrection={handleConfirmCorrection}
+            />
 
-            <div className="vx-arena-controls">
-              <div className="vx-mode-tabs" role="tablist" aria-label="Execution mode">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={executionMode === "mock_arena"}
-                  className={`vx-mode-tab ${executionMode === "mock_arena" ? "active" : ""}`}
-                  onClick={() => handleModeSwitch("mock_arena")}
-                >
-                  Mock Arena (Execute)
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={executionMode === "advisory_only"}
-                  className={`vx-mode-tab ${executionMode === "advisory_only" ? "active" : ""}`}
-                  onClick={() => handleModeSwitch("advisory_only")}
-                >
-                  Advisory Only (Read-Only)
-                </button>
-              </div>
-              {executionMode === "mock_arena" && (
-                <button
-                  type="button"
-                  className="vx-reset-btn"
-                  onClick={() => void handleResetArena()}
-                  disabled={backendStatus !== "connected"}
-                >
-                  Reset Arena
-                </button>
-              )}
-            </div>
-
-            <div className="vx-context-split">
-              <BattlefieldPanel
-                scenario={displayScenario}
-                regions={BATTLEFIELD_REFERENCE_REGIONS}
-                highlightedRegionId={validation.targetRegionId}
-                isCommandValid={validation.isValid}
-                compact
-              />
-
-              <CardPanel
-                scenario={displayScenario}
-                activeCardName={validation.cardName}
-                isMockArena={isUsingMockArena}
-              />
-            </div>
-          </section>
-
-          <CommandValidationPanel
-            parsedCommand={parsedCommand}
-            evaluation={validation}
-            executionMode={executionMode}
-            executionOutcome={executionOutcome}
-            pipelineError={pipelineError}
-            correctionConfirmed={correctionConfirmed}
-            onConfirmCorrection={handleConfirmCorrection}
-          />
-
-          <ActivityLog events={activityEvents} />
+            <ActivityLog events={activityEvents} />
+          </aside>
         </main>
       </div>
     </div>

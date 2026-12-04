@@ -49,12 +49,14 @@ export function CommandValidationPanel({
     }
   }
 
+  const primaryAction = parsedCommand?.actions[0];
+
   return (
     <section className="vx-panel" aria-labelledby="vx-validation-heading">
       <div className="vx-panel-header">
         <div className="vx-panel-heading">
           <h2 id="vx-validation-heading" className="vx-panel-title">
-            Command &amp; Decision
+            Command &amp; Validation
           </h2>
           <span className="vx-tag vx-tag-purple">
             {executionMode === "mock_arena" ? "Mock Arena" : "Advisory Only"}
@@ -71,14 +73,18 @@ export function CommandValidationPanel({
           <p className="vx-val-value">
             {parsedCommand?.original_transcript
               ? `“${parsedCommand.original_transcript}”`
-              : "Waiting for voice input..."}
+              : "Waiting for voice command..."}
           </p>
         </div>
 
-        {parsedCommand?.proposed_transcript && (
+        {(parsedCommand?.proposed_transcript || parsedCommand?.confirmation_required) && (
           <div className="vx-val-item vx-correction-box">
             <div className="vx-correction-head">
-              <span className="vx-field-label">Proposed Safe Correction</span>
+              <span className="vx-field-label">
+                {parsedCommand.proposed_transcript
+                  ? "Proposed Safe Correction"
+                  : "Confidence / Ambiguity Gate"}
+              </span>
               {parsedCommand.confirmation_required && !correctionConfirmed && (
                 <button
                   type="button"
@@ -90,7 +96,9 @@ export function CommandValidationPanel({
               )}
               {correctionConfirmed && <span className="vx-confirmed-pill">Confirmed</span>}
             </div>
-            <p className="vx-val-value">&ldquo;{parsedCommand.proposed_transcript}&rdquo;</p>
+            {parsedCommand.proposed_transcript && (
+              <p className="vx-val-value">&ldquo;{parsedCommand.proposed_transcript}&rdquo;</p>
+            )}
             {parsedCommand.corrections.map((c, i) => (
               <p key={i} className="vx-val-reason">
                 {c.original_phrase} → {c.proposed_phrase} ({c.reason})
@@ -99,14 +107,31 @@ export function CommandValidationPanel({
           </div>
         )}
 
-        {parsedCommand && parsedCommand.actions.length > 0 && (
+        <div className="vx-entity-grid" aria-label="Parsed command breakdown">
+          <div className="vx-val-item">
+            <span className="vx-field-label">Action</span>
+            <p className="vx-val-value">{primaryAction ? primaryAction.action : "—"}</p>
+          </div>
+          <div className="vx-val-item">
+            <span className="vx-field-label">Card</span>
+            <p className="vx-val-value">{evaluation.cardName}</p>
+          </div>
+          <div className="vx-val-item">
+            <span className="vx-field-label">Lane / Side</span>
+            <p className="vx-val-value">
+              {primaryAction ? primaryAction.target_side : "—"}
+            </p>
+          </div>
+          <div className="vx-val-item">
+            <span className="vx-field-label">Location</span>
+            <p className="vx-val-value">{evaluation.targetLabel}</p>
+          </div>
+        </div>
+
+        {parsedCommand && parsedCommand.actions.length > 1 && (
           <div className="vx-val-item">
             <span className="vx-field-label">
-              Parsed Action(s) ({parsedCommand.status}
-              {parsedCommand.asr_confidence !== null
-                ? ` • ASR ${Math.round(parsedCommand.asr_confidence * 100)}%`
-                : ""}
-              )
+              Queued Actions ({parsedCommand.actions.length})
             </span>
             <div className="vx-actions-list">
               {parsedCommand.actions.map((act, idx) => (
@@ -124,17 +149,6 @@ export function CommandValidationPanel({
             </div>
           </div>
         )}
-
-        <div className="vx-val-split">
-          <div className="vx-val-item">
-            <span className="vx-field-label">Requested Card</span>
-            <p className="vx-val-value">{evaluation.cardName}</p>
-          </div>
-          <div className="vx-val-item">
-            <span className="vx-field-label">Target Region</span>
-            <p className="vx-val-value">{evaluation.targetLabel}</p>
-          </div>
-        </div>
 
         <div className="vx-val-item vx-suggested-box">
           <span className="vx-field-label">

@@ -20,8 +20,9 @@ export class MicrophoneSession {
   private chunks: Float32Array[] = [];
   private inputSampleRate = 48000;
   private active = false;
+  private lastLevelEmitMs = 0;
 
-  async start(): Promise<void> {
+  async start(onLevel?: (levels: number[]) => void): Promise<void> {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       throw new Error(
         "Microphone access is not supported in this browser or context (use localhost or HTTPS)."
@@ -29,6 +30,7 @@ export class MicrophoneSession {
     }
 
     this.chunks = [];
+    this.lastLevelEmitMs = 0;
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
@@ -58,6 +60,13 @@ export class MicrophoneSession {
       if (!this.active) return;
       const channelData = event.inputBuffer.getChannelData(0);
       this.chunks.push(new Float32Array(channelData));
+      if (onLevel) {
+        const now = performance.now();
+        if (now - this.lastLevelEmitMs >= 75) {
+          this.lastLevelEmitMs = now;
+          onLevel(computeWaveformBands(channelData, 16));
+        }
+      }
     };
 
     this.sourceNode.connect(this.processorNode);
@@ -210,4 +219,21 @@ function writeAscii(view: DataView, offset: number, text: string): void {
   for (let i = 0; i < text.length; i += 1) {
     view.setUint8(offset + i, text.charCodeAt(i));
   }
+}
+
+function computeWaveformBands(samples: Float32Array, bandCount: number): number[] {
+  const step = Math.max(1, Math.floor(samples.length / bandCount));
+  const bands: number[] = [];
+  for (let i = 0; i < bandCount; i += 1) {
+    const start = i * step;
+    const end = Math.min(samples.length, start + step);
+    let sumSq = 0;
+    for (let j = start; j < end; j += 1) {
+      sumSq += samples[j] * samples[j];
+    }
+    const rms = end > start ? Math.sqrt(sumSq / (end - start)) : 0;
+    // Scale gently so quiet speech remains visible cleanly without clipping at 1.0
+    bands.push(Number(Math.min(1, rms * 5.5).toFixed(3)));
+  }
+  return bands;
 }
