@@ -1,4 +1,4 @@
-# VOXARE — Voice-to-Action Clash Royale Assistant
+# VOXARE — Context-Aware Voice Gaming Engine (`PS-AI-01`)
 
 **Team:** Team Zyclops  
 **Event:** VIT Chennai Clash of Commits (24-Hour Hackathon)  
