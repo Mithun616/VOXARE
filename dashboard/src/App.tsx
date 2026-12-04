@@ -21,11 +21,14 @@ import type {
   HealthResponse,
   MockArenaState,
   SpeechEnginesResponse,
+  SpeechLocaleChoice,
+  TranscribeEngineChoice,
   TranscriptionResponse,
   VoiceCaptureState,
   VoiceMode,
 } from "./types/dashboard";
 import { MicrophoneSession, mapMicrophoneError } from "./utils/audioRecorder";
+import { WebSpeechSession, isWebSpeechSupported } from "./utils/webSpeechRecognizer";
 
 function currentTimeString(): string {
   return new Date().toLocaleTimeString("en-GB", { hour12: false });
@@ -41,14 +44,24 @@ export function App() {
   const [arenaState, setArenaState] = useState<MockArenaState | null>(null);
   const [executionOutcome, setExecutionOutcome] = useState<ExecutionOutcome | null>(null);
   const [pipelineError, setPipelineError] = useState<string | null>(null);
+  const [animatingActionId, setAnimatingActionId] = useState<number | null>(null);
 
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>(SAMPLE_SCENARIOS[0].id);
   const [showRegionOverlays, setShowRegionOverlays] = useState<boolean>(true);
   const [voiceMode, setVoiceMode] = useState<VoiceMode>("transcribe");
+  const [engineChoice, setEngineChoice] = useState<TranscribeEngineChoice>("auto");
+  const [speechLocale, setSpeechLocale] = useState<SpeechLocaleChoice>("en-US");
+  const webSpeechSupported = useMemo(() => isWebSpeechSupported(), []);
+
   const [captureState, setCaptureState] = useState<VoiceCaptureState>("idle");
   const [waveformLevels, setWaveformLevels] = useState<number[]>([]);
+  const [recordingSeconds, setRecordingSeconds] = useState<number>(0);
+
+  const [activeEngineName, setActiveEngineName] = useState<string | null>(null);
+  const [interimText, setInterimText] = useState<string>("");
   const [recognizedText, setRecognizedText] = useState<string>("");
   const [asrConfidence, setAsrConfidence] = useState<number | null>(null);
+  const [micSignalDbfs, setMicSignalDbfs] = useState<number | null>(null);
   const [parsedCommand, setParsedCommand] = useState<CommandParseResponse | null>(null);
   const [correctionConfirmed, setCorrectionConfirmed] = useState<boolean>(false);
 
@@ -57,11 +70,16 @@ export function App() {
   const [benchmarkResult, setBenchmarkResult] = useState<BenchmarkResponse | null>(null);
 
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [canFallbackOffline, setCanFallbackOffline] = useState<boolean>(false);
   const [transcriptionDurationMs, setTranscriptionDurationMs] = useState<number | null>(null);
   const [audioDurationSeconds, setAudioDurationSeconds] = useState<number | null>(null);
 
   const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>(INITIAL_ACTIVITY_LOG);
   const micSessionRef = useRef<MicrophoneSession | null>(null);
+  const webSpeechRef = useRef<WebSpeechSession | null>(null);
+  const recordStartMsRef = useRef<number>(0);
+  const animTimerRef = useRef<number | null>(null);
+  const isPipelineBusyRef = useRef<boolean>(false);
 
   const activeScenario = useMemo(
     () => SAMPLE_SCENARIOS.find((s) => s.id === selectedScenarioId) ?? SAMPLE_SCENARIOS[0],
@@ -166,11 +184,42 @@ export function App() {
 
     return () => {
       window.clearInterval(interval);
+      if (animTimerRef.current !== null) {
+        window.clearTimeout(animTimerRef.current);
+      }
       if (micSessionRef.current) {
         void micSessionRef.current.cancel();
       }
+      if (webSpeechRef.current) {
+        webSpeechRef.current.abort();
+      }
     };
   }, [checkBackendHealth]);
+
+  useEffect(() => {
+    if (captureState !== "listening") {
+      return;
+    }
+    recordStartMsRef.current = performance.now();
+    setRecordingSeconds(0);
+    const tick = window.setInterval(() => {
+      setRecordingSeconds(
+        Number(((performance.now() - recordStartMsRef.current) / 1000).toFixed(1))
+      );
+    }, 100);
+    return () => window.clearInterval(tick);
+  }, [captureState]);
+
+  const triggerExecutionAnimation = useCallback((actionId: number) => {
+    if (animTimerRef.current !== null) {
+      window.clearTimeout(animTimerRef.current);
+    }
+    setAnimatingActionId(actionId);
+    animTimerRef.current = window.setTimeout(() => {
+      setAnimatingActionId(null);
+      animTimerRef.current = null;
+    }, 1800);
+  }, []);
 
   const executeThroughPipeline = useCallback(
     async (
@@ -178,6 +227,8 @@ export function App() {
       confidence: number | null,
       confirmProposed: boolean
     ): Promise<ExecutionOutcome | null> => {
+      if (isPipelineBusyRef.current) return null;
+      isPipelineBusyRef.current = true;
       const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
       setPipelineError(null);
 
@@ -213,6 +264,14 @@ export function App() {
         if (outcome.arena_state) {
           setArenaState(outcome.arena_state);
         }
+
+        if (outcome.executed && outcome.execution_mode === "mock_arena") {
+          const actionId = outcome.records[outcome.records.length - 1]?.action_id ?? Date.now();
+          triggerExecutionAnimation(actionId);
+        } else {
+          setAnimatingActionId(null);
+        }
+
         appendEvent(
           "validation",
           outcome.executed
@@ -223,10 +282,13 @@ export function App() {
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Pipeline request failed.";
         setPipelineError(msg);
+        setAnimatingActionId(null);
         return null;
+      } finally {
+        isPipelineBusyRef.current = false;
       }
     },
-    [executionMode, activeScenario, appendEvent]
+    [executionMode, activeScenario, appendEvent, triggerExecutionAnimation]
   );
 
   const parseTranscriptWithBackend = useCallback(
@@ -250,8 +312,10 @@ export function App() {
   );
 
   const handleResetArena = async () => {
+    if (captureState === "listening" || captureState === "processing") return;
     const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
     setPipelineError(null);
+    setAnimatingActionId(null);
     try {
       const res = await fetch(`${apiBase}/api/arena/reset`, {
         method: "POST",
@@ -272,27 +336,86 @@ export function App() {
   };
 
   const handleModeSwitch = (nextMode: ExecutionMode) => {
+    if (captureState === "listening" || captureState === "processing") return;
     setExecutionMode(nextMode);
     setExecutionOutcome(null);
     setPipelineError(null);
+    setAnimatingActionId(null);
     appendEvent(
       "system",
       nextMode === "mock_arena"
-        ? "Switched to Mock Arena simulation mode (live Clash Royale remains untouched)."
+        ? "Switched to Mock Arena simulation mode (real Clash Royale remains untouched)."
         : "Switched to Advisory Only read-only mode (no game or arena state mutation)."
     );
   };
 
   const handleStartRecording = async () => {
+    if (captureState === "listening" || captureState === "processing") return;
     setVoiceError(null);
+    setCanFallbackOffline(false);
+    setInterimText("");
+    setMicSignalDbfs(null);
     setWaveformLevels([]);
+
+    if (voiceMode === "transcribe" && engineChoice === "web-speech") {
+      const ws = new WebSpeechSession();
+      webSpeechRef.current = ws;
+      setCaptureState("listening");
+      appendEvent("voice", `Web Speech API started (${speechLocale}, online)...`);
+
+      ws.start({
+        lang: speechLocale,
+        onInterim: (text) => setInterimText(text),
+        onComplete: async (outcome) => {
+          webSpeechRef.current = null;
+          setInterimText("");
+          setActiveEngineName(outcome.engine);
+          setTranscriptionDurationMs(outcome.durationMs);
+          setAudioDurationSeconds(Number((outcome.durationMs / 1000).toFixed(2)));
+          setAsrConfidence(outcome.confidence);
+
+          if (!outcome.transcript) {
+            setRecognizedText("");
+            setParsedCommand(null);
+            setExecutionOutcome(null);
+            setCaptureState("idle");
+            setVoiceError("No speech recognized by Web Speech API.");
+            appendEvent("voice", "Web Speech API returned empty transcript.");
+            return;
+          }
+
+          setRecognizedText(outcome.transcript);
+          setCaptureState("processing");
+          appendEvent("voice", `Web Speech API (${outcome.durationMs} ms): "${outcome.transcript}"`);
+          try {
+            const parsed = await parseTranscriptWithBackend(outcome.transcript, outcome.confidence);
+            appendEvent("validation", `Parser status: ${parsed.status} (${parsed.actions.length} action).`);
+            setCaptureState("idle");
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : "Failed to parse Web Speech transcript.";
+            setCaptureState("error");
+            setVoiceError(msg);
+          }
+        },
+        onError: (_code, message, fallbackFlag) => {
+          webSpeechRef.current = null;
+          setInterimText("");
+          setCaptureState("error");
+          setVoiceError(message);
+          setCanFallbackOffline(fallbackFlag);
+          appendEvent("voice", `Web Speech error: ${message}`);
+        },
+      });
+      return;
+    }
+
     const session = new MicrophoneSession();
     micSessionRef.current = session;
 
     try {
       await session.start((levels) => setWaveformLevels(levels));
       setCaptureState("listening");
-      appendEvent("voice", `Microphone recording started (${voiceMode} mode)...`);
+      appendEvent("voice", `Microphone recording started (${voiceMode} / ${engineChoice})...`);
     } catch (err) {
       micSessionRef.current = null;
       const friendly = mapMicrophoneError(err);
@@ -303,16 +426,26 @@ export function App() {
   };
 
   const handleStopRecording = async () => {
+    if (captureState === "processing") return;
+
+    if (webSpeechRef.current) {
+      setCaptureState("processing");
+      webSpeechRef.current.stop();
+      return;
+    }
+
     const session = micSessionRef.current;
     if (!session) return;
 
     micSessionRef.current = null;
     setCaptureState("processing");
     setVoiceError(null);
+    setCanFallbackOffline(false);
 
     try {
-      const { blob, durationSeconds } = await session.stop();
+      const { blob, durationSeconds, rmsDbfs } = await session.stop();
       setAudioDurationSeconds(durationSeconds);
+      setMicSignalDbfs(rmsDbfs);
       setWaveformLevels([]);
 
       const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
@@ -345,10 +478,10 @@ export function App() {
         const primaryHit = bench.results.find((r) => r.raw_transcript.trim()) ?? bench.results[0];
         const rawText = primaryHit?.raw_transcript ?? "";
         const conf = primaryHit?.confidence ?? null;
+        setActiveEngineName(primaryHit?.engine ?? null);
         setRecognizedText(rawText);
         setAsrConfidence(conf);
         setTranscriptionDurationMs(primaryHit?.latency_ms ?? null);
-        setCaptureState("idle");
 
         appendEvent("voice", `Benchmark completed (${bench.summary_note})`);
         if (rawText) {
@@ -358,8 +491,11 @@ export function App() {
           setParsedCommand(null);
           setExecutionOutcome(null);
         }
+        setCaptureState("idle");
         return;
       }
+
+      formData.append("engine", engineChoice);
 
       let response: Response;
       try {
@@ -379,6 +515,7 @@ export function App() {
         throw new Error(`Unexpected response from speech server (HTTP ${response.status}).`);
       }
 
+      setActiveEngineName(payload.engine || null);
       setTranscriptionDurationMs(payload.duration_ms);
       setAsrConfidence(payload.confidence ?? null);
 
@@ -400,13 +537,13 @@ export function App() {
       }
 
       setRecognizedText(payload.text);
-      setCaptureState("idle");
       appendEvent(
         "voice",
-        `Transcribed (${payload.duration_ms.toFixed(0)} ms): "${payload.text}"`
+        `Transcribed [${payload.engine}] (${payload.duration_ms.toFixed(0)} ms): "${payload.text}"`
       );
       const parsed = await parseTranscriptWithBackend(payload.text, payload.confidence ?? null);
       appendEvent("validation", `Parser status: ${parsed.status} (${parsed.actions.length} action).`);
+      setCaptureState("idle");
     } catch (err) {
       const message =
         err instanceof Error && err.message
@@ -417,6 +554,14 @@ export function App() {
       setVoiceError(message);
       appendEvent("voice", `Speech error: ${message}`);
     }
+  };
+
+  const handleFallbackToOffline = () => {
+    setEngineChoice("auto");
+    setVoiceError(null);
+    setCanFallbackOffline(false);
+    setCaptureState("idle");
+    appendEvent("system", "Switched speech recognition to Auto Offline (Faster-Whisper → Vosk fallback).");
   };
 
   const handleSelectScenario = (scenarioId: string) => {
@@ -437,6 +582,8 @@ export function App() {
       );
     }
   };
+
+  const isVoiceBusy = captureState === "listening" || captureState === "processing";
 
   return (
     <div className="vx-app-frame">
@@ -470,7 +617,9 @@ export function App() {
               displayScenario={displayScenario}
               regions={BATTLEFIELD_REFERENCE_REGIONS}
               validation={validation}
+              executionOutcome={executionOutcome}
               showRegionOverlays={showRegionOverlays}
+              animatingActionId={animatingActionId}
               scenarios={SAMPLE_SCENARIOS}
               onSelectScenario={handleSelectScenario}
               onResetArena={() => void handleResetArena()}
@@ -480,10 +629,18 @@ export function App() {
           <aside className="vx-assistant-sidebar" aria-label="Voice assistant and controls">
             <VoiceCommandPanel
               mode={voiceMode}
+              engineChoice={engineChoice}
+              speechLocale={speechLocale}
+              webSpeechSupported={webSpeechSupported}
               captureState={captureState}
               waveformLevels={waveformLevels}
+              recordingSeconds={recordingSeconds}
+              activeEngineName={activeEngineName}
+              interimText={interimText}
               recognizedText={recognizedText}
               errorMessage={voiceError}
+              canFallbackOffline={canFallbackOffline}
+              micSignalDbfs={micSignalDbfs}
               transcriptionDurationMs={transcriptionDurationMs}
               audioDurationSeconds={audioDurationSeconds}
               asrConfidence={asrConfidence}
@@ -493,6 +650,9 @@ export function App() {
               saveSampleLocally={saveSampleLocally}
               benchmarkResult={benchmarkResult}
               onModeChange={setVoiceMode}
+              onEngineChoiceChange={setEngineChoice}
+              onSpeechLocaleChange={setSpeechLocale}
+              onFallbackToOffline={handleFallbackToOffline}
               onExpectedTranscriptChange={setExpectedTranscript}
               onSaveSampleChange={setSaveSampleLocally}
               onStartRecording={() => void handleStartRecording()}
@@ -506,6 +666,7 @@ export function App() {
               executionOutcome={executionOutcome}
               pipelineError={pipelineError}
               correctionConfirmed={correctionConfirmed}
+              isBusy={isVoiceBusy}
               onConfirmCorrection={handleConfirmCorrection}
             />
 

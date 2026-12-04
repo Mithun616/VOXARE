@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import * as audioRecorder from "../utils/audioRecorder";
 
 function createMockFetch(options?: {
   healthOk?: boolean;
@@ -123,6 +124,10 @@ describe("VOXARE Companion Dashboard", () => {
       "true"
     );
 
+    // Step 1 Idle copy and actual-metrics-only placeholders
+    expect(screen.getByText(/Speak your command\./i)).toBeInTheDocument();
+    expect(screen.getByText(/Not measured/i)).toBeInTheDocument();
+
     // Arena towers, bridges, lanes, and waveform present
     expect(screen.getByText(/Opp\. Left Princess/i)).toBeInTheDocument();
     expect(screen.getByText(/Opp\. Right Princess/i)).toBeInTheDocument();
@@ -131,6 +136,303 @@ describe("VOXARE Companion Dashboard", () => {
     expect(screen.getByText(/Left Lane/i)).toBeInTheDocument();
     expect(screen.getByText(/Right Lane/i)).toBeInTheDocument();
     expect(screen.getByRole("region", { name: /Microphone audio waveform/i })).toBeInTheDocument();
+
+    // Card hand inspection click toggles aria-pressed
+    const giantTile = screen.getByRole("button", { name: /Giant/i });
+    fireEvent.click(giantTile);
+    expect(giantTile).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("completes voice-to-Mock-Arena execution and updates hand, elixir, and history", async () => {
+    vi.spyOn(audioRecorder.MicrophoneSession.prototype, "start").mockResolvedValue(undefined);
+    vi.spyOn(audioRecorder.MicrophoneSession.prototype, "stop").mockResolvedValue({
+      blob: new Blob([new Uint8Array(64)], { type: "audio/wav" }),
+      durationSeconds: 1.5,
+      rmsDbfs: -20.0,
+      peakDbfs: -6.0,
+      inputSampleRate: 48000,
+      resampler: "offline-audio-context",
+    });
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/health")) {
+        return new Response(
+          JSON.stringify({ status: "ok", service: "VOXARE", version: "0.2.0", environment: "dev" }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/speech/engines")) {
+        return new Response(
+          JSON.stringify({
+            hardware: { cpu: "TestCPU", cpu_cores: 4, cuda_available: false, cuda_device_count: 0 },
+            engines: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/arena/state")) {
+        return new Response(
+          JSON.stringify({
+            hand: ["Arrows", "Fireball", "Giant", "Minions"],
+            next_card: "Musketeer",
+            deck_cycle: ["Knight", "Valkyrie", "Archers"],
+            elixir: 8,
+            max_elixir: 10,
+            enemy_left_princess_down: false,
+            enemy_right_princess_down: true,
+            updated_at_ms: Date.now(),
+            action_history: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/speech/transcribe")) {
+        return new Response(
+          JSON.stringify({
+            status: "success",
+            text: "Deploy Giant at the left bridge",
+            engine: "vosk",
+            confidence: 0.91,
+            duration_ms: 412,
+            audio_duration_seconds: 1.5,
+            message: "ok",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/commands/parse")) {
+        return new Response(
+          JSON.stringify({
+            original_transcript: "Deploy Giant at the left bridge",
+            proposed_transcript: null,
+            actions: [
+              {
+                action: "deploy",
+                card: "Giant",
+                target_type: "bridge",
+                target_side: "left",
+                target_phrase: "left bridge",
+                confidence: 0.91,
+                notes: "exact",
+              },
+            ],
+            corrections: [],
+            asr_confidence: 0.91,
+            confirmation_required: false,
+            executable: true,
+            status: "parsed",
+            message: "Parsed",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/pipeline/execute")) {
+        const updatedArena = {
+          hand: ["Arrows", "Fireball", "Minions", "Musketeer"],
+          next_card: "Knight",
+          deck_cycle: ["Valkyrie", "Archers", "Giant"],
+          elixir: 3,
+          max_elixir: 10,
+          enemy_left_princess_down: false,
+          enemy_right_princess_down: true,
+          updated_at_ms: Date.now(),
+          action_history: [
+            {
+              action_id: 1,
+              timestamp_utc: "2026-12-05T00:00:00Z",
+              mode: "mock_arena",
+              card: "Giant",
+              card_cost: 5,
+              target_type: "bridge",
+              target_side: "left",
+              status: "executed_mock",
+              message: "Executed inside Mock Arena",
+            },
+          ],
+        };
+        return new Response(
+          JSON.stringify({
+            execution_mode: "mock_arena",
+            executed: true,
+            blocked_by_safety_policy: false,
+            decision: {
+              valid: true,
+              execution_mode: "mock_arena",
+              stale_state: false,
+              confirmation_required: false,
+              overall_reason: "Giant validated at left bridge",
+              action_details: [],
+              projected_elixir: 3,
+            },
+            records: updatedArena.action_history,
+            arena_state: updatedArena,
+            message: "Executed Giant at left bridge",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ method: init?.method }), { status: 404 });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByText("8/10")).toBeInTheDocument());
+
+    const micStartBtn = screen.getByRole("button", { name: /Start microphone recording/i });
+    fireEvent.click(micStartBtn);
+    const micStopBtn = await screen.findByRole("button", { name: /Stop recording/i });
+    fireEvent.click(micStopBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText("3/10")).toBeInTheDocument();
+    });
+    expect(screen.getByText(/EXECUTED \(MOCK ARENA\)/i)).toBeInTheDocument();
+    // Tactical Arena Left Bridge renders deployed Giant token from executed_mock record
+    const arenaRegion = screen.getByRole("region", { name: /VOXARE Mock Arena tactical battlefield/i });
+    expect(arenaRegion).toHaveTextContent("Giant");
+    expect(screen.getByText("91%")).toBeInTheDocument();
+    expect(screen.getByText("412 ms")).toBeInTheDocument();
+    // Returned cleanly to idle for the next command
+    expect(screen.getByRole("button", { name: /Start microphone recording/i })).toBeInTheDocument();
+  });
+
+  it("gates uncertain transcripts behind confirmation before Mock Arena execution", async () => {
+    vi.spyOn(audioRecorder.MicrophoneSession.prototype, "start").mockResolvedValue(undefined);
+    vi.spyOn(audioRecorder.MicrophoneSession.prototype, "stop").mockResolvedValue({
+      blob: new Blob([new Uint8Array(64)], { type: "audio/wav" }),
+      durationSeconds: 1.2,
+      rmsDbfs: -22.0,
+      peakDbfs: -8.0,
+      inputSampleRate: 48000,
+      resampler: "offline-audio-context",
+    });
+
+    const pipelinePayloads: Array<{ confirm_proposed?: boolean }> = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/health")) {
+        return new Response(
+          JSON.stringify({ status: "ok", service: "VOXARE", version: "0.2.0", environment: "dev" }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/speech/engines")) {
+        return new Response(
+          JSON.stringify({
+            hardware: { cpu: "TestCPU", cpu_cores: 4, cuda_available: false, cuda_device_count: 0 },
+            engines: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/arena/state")) {
+        return new Response(
+          JSON.stringify({
+            hand: ["Arrows", "Fireball", "Giant", "Minions"],
+            next_card: "Musketeer",
+            deck_cycle: ["Knight", "Valkyrie", "Archers"],
+            elixir: 8,
+            max_elixir: 10,
+            enemy_left_princess_down: false,
+            enemy_right_princess_down: true,
+            updated_at_ms: Date.now(),
+            action_history: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/speech/transcribe")) {
+        return new Response(
+          JSON.stringify({
+            status: "success",
+            text: "play arrows at the right blood",
+            engine: "vosk",
+            confidence: 0.72,
+            duration_ms: 350,
+            audio_duration_seconds: 1.2,
+            message: "ok",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/commands/parse")) {
+        return new Response(
+          JSON.stringify({
+            original_transcript: "play arrows at the right blood",
+            proposed_transcript: "play arrows at the right bridge",
+            actions: [
+              {
+                action: "deploy",
+                card: "Arrows",
+                target_type: "bridge",
+                target_side: "right",
+                target_phrase: "right bridge",
+                confidence: 0.72,
+                notes: "proposed correction",
+              },
+            ],
+            corrections: [
+              {
+                original_phrase: "right blood",
+                proposed_phrase: "right bridge",
+                reason: "Phonetic confusion",
+                ambiguous: false,
+              },
+            ],
+            asr_confidence: 0.72,
+            confirmation_required: true,
+            executable: false,
+            status: "needs_confirmation",
+            message: "Please confirm",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/pipeline/execute")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { confirm_proposed?: boolean };
+        pipelinePayloads.push(body);
+        const isConfirmed = Boolean(body.confirm_proposed);
+        return new Response(
+          JSON.stringify({
+            execution_mode: "mock_arena",
+            executed: isConfirmed,
+            blocked_by_safety_policy: false,
+            decision: {
+              valid: isConfirmed,
+              execution_mode: "mock_arena",
+              stale_state: false,
+              confirmation_required: !isConfirmed,
+              overall_reason: isConfirmed ? "Confirmed" : "Needs confirmation",
+              action_details: [],
+              projected_elixir: isConfirmed ? 5 : 8,
+            },
+            records: [],
+            arena_state: null,
+            message: isConfirmed ? "Executed Arrows" : "Awaiting confirmation",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByText("8/10")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /Start microphone recording/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Stop recording/i }));
+
+    const confirmBtn = await screen.findByRole("button", { name: /Confirm Interpretation/i });
+    expect(pipelinePayloads[0]?.confirm_proposed).toBe(false);
+    expect(screen.getAllByText(/NEEDS CONFIRMATION/i).length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(confirmBtn);
+    await waitFor(() => {
+      expect(pipelinePayloads[1]?.confirm_proposed).toBe(true);
+    });
+    expect(screen.getByText(/EXECUTED \(MOCK ARENA\)/i)).toBeInTheDocument();
   });
 
   it("opens dashboard settings drawer and toggles between Tactical Arena and Reference Frame", async () => {
@@ -206,5 +508,42 @@ describe("VOXARE Companion Dashboard", () => {
     await waitFor(() => {
       expect(screen.getByRole("alert")).toBeInTheDocument();
     });
+  });
+
+  it("supports optional Web Speech API engine with Indian English locale and offline fallback", async () => {
+    class MockWebSpeechRecognition {
+      lang = "en-US";
+      interimResults = false;
+      continuous = false;
+      maxAlternatives = 1;
+      onresult: ((e: unknown) => void) | null = null;
+      onerror: ((e: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      start() {
+        // Trigger network error to test graceful fallback recovery button
+        window.setTimeout(() => {
+          this.onerror?.({ error: "network" });
+        }, 10);
+      }
+      stop() {}
+      abort() {}
+    }
+    vi.stubGlobal("webkitSpeechRecognition", MockWebSpeechRecognition);
+    vi.stubGlobal("fetch", createMockFetch({ arenaElixir: 8 }));
+
+    render(<App />);
+    const engineSelect = await screen.findByLabelText(/Speech recognition engine/i);
+    fireEvent.change(engineSelect, { target: { value: "web-speech" } });
+
+    const localeSelect = await screen.findByLabelText(/Web Speech accent language/i);
+    fireEvent.change(localeSelect, { target: { value: "en-IN" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /Start microphone recording/i }));
+
+    const fallbackBtn = await screen.findByRole("button", { name: /Switch to Offline Engine/i });
+    expect(screen.getByRole("alert")).toHaveTextContent(/network error/i);
+
+    fireEvent.click(fallbackBtn);
+    expect(engineSelect).toHaveValue("auto");
   });
 });

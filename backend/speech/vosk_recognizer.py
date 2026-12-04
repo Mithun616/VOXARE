@@ -15,6 +15,7 @@ from backend.speech.base import (
     SpeechEngineUnavailableError,
     SpeechModelNotFoundError,
     SpeechRecognizer,
+    preprocess_pcm16_for_asr,
 )
 
 logger = logging.getLogger(__name__)
@@ -232,6 +233,11 @@ class VoskSpeechRecognizer(SpeechRecognizer):
     def transcribe_pcm16(self, pcm_bytes: bytes, sample_rate: int = TARGET_SAMPLE_RATE) -> str:
         """Transcribe 16-bit mono PCM audio bytes using KaldiRecognizer with word confidence."""
         vosk, model = self._ensure_model_loaded()
+        conditioned_pcm, _ = preprocess_pcm16_for_asr(pcm_bytes)
+        # Pad 250 ms trailing silence so Kaldi finalizes word-ending phonemes cleanly.
+        trailing_silence = b"\x00" * (max(1, int(sample_rate * 0.25)) * 2)
+        stream_bytes = conditioned_pcm + trailing_silence
+
         if self._use_gaming_grammar:
             recognizer = vosk.KaldiRecognizer(
                 model, sample_rate, json.dumps(list(CLASH_ROYALE_GRAMMAR_PHRASES))
@@ -258,8 +264,8 @@ class VoskSpeechRecognizer(SpeechRecognizer):
                     except (TypeError, ValueError):
                         pass
 
-        for offset in range(0, len(pcm_bytes), chunk_size):
-            chunk = pcm_bytes[offset : offset + chunk_size]
+        for offset in range(0, len(stream_bytes), chunk_size):
+            chunk = stream_bytes[offset : offset + chunk_size]
             if recognizer.AcceptWaveform(chunk):
                 _collect(recognizer.Result())
 

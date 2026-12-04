@@ -3,6 +3,7 @@
 import logging
 import math
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -17,6 +18,7 @@ from backend.speech.base import (
     SpeechEngineUnavailableError,
     SpeechModelNotFoundError,
     SpeechRecognizer,
+    preprocess_pcm16_for_asr,
 )
 
 logger = logging.getLogger(__name__)
@@ -263,12 +265,14 @@ class FasterWhisperRecognizer(SpeechRecognizer):
         self._last_model_load_ms = round((time.perf_counter() - started) * 1000.0, 2)
         return self._model
 
-    def _run_whisper_decode(self, model, audio_float: np.ndarray) -> str:
+    def _run_whisper_decode(
+        self, model, audio_float: np.ndarray, *, vad_filter: bool = True
+    ) -> str:
         segments, _info = model.transcribe(
             audio_float,
             language="en",
             beam_size=2,
-            vad_filter=True,
+            vad_filter=vad_filter,
             initial_prompt=CLASH_ROYALE_INITIAL_PROMPT,
         )
         texts: list[str] = []
@@ -283,6 +287,18 @@ class FasterWhisperRecognizer(SpeechRecognizer):
         self._last_confidence = round(sum(probs) / len(probs), 3) if probs else None
         return " ".join(texts).strip()
 
+    def _decode_with_vad_fallback(self, model, audio_float: np.ndarray) -> str:
+        """Decode with Silero VAD first; retry without VAD if short/soft speech was stripped."""
+        text = self._run_whisper_decode(model, audio_float, vad_filter=True)
+        if re.search(r"[A-Za-z0-9]", text):
+            return text
+        saved_conf = self._last_confidence
+        retry_text = self._run_whisper_decode(model, audio_float, vad_filter=False)
+        if re.search(r"[A-Za-z0-9]", retry_text):
+            return retry_text
+        self._last_confidence = saved_conf
+        return text
+
     def transcribe_pcm16(self, pcm_bytes: bytes, sample_rate: int = TARGET_SAMPLE_RATE) -> str:
         """Transcribe 16-bit mono PCM audio bytes using faster-whisper with CUDA->CPU fallback."""
         if sample_rate != TARGET_SAMPLE_RATE:
@@ -290,11 +306,12 @@ class FasterWhisperRecognizer(SpeechRecognizer):
                 f"FasterWhisperRecognizer expects {TARGET_SAMPLE_RATE} Hz audio, got {sample_rate} Hz."
             )
 
-        audio_float = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+        conditioned_pcm, _ = preprocess_pcm16_for_asr(pcm_bytes)
+        audio_float = np.frombuffer(conditioned_pcm, dtype=np.int16).astype(np.float32) / 32768.0
         with self._lock:
             model = self._ensure_model_loaded()
             try:
-                return self._run_whisper_decode(model, audio_float)
+                return self._decode_with_vad_fallback(model, audio_float)
             except Exception as exc:
                 if self._active_device == "cuda":
                     logger.warning(
@@ -304,5 +321,5 @@ class FasterWhisperRecognizer(SpeechRecognizer):
                     self._cuda_runtime_failed = True
                     self._model = None
                     cpu_model = self._ensure_model_loaded()
-                    return self._run_whisper_decode(cpu_model, audio_float)
+                    return self._decode_with_vad_fallback(cpu_model, audio_float)
                 raise

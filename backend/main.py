@@ -148,6 +148,12 @@ def get_speech_service() -> SpeechTranscriptionService:
 
 
 @lru_cache(maxsize=1)
+def get_faster_whisper_speech_service() -> SpeechTranscriptionService:
+    """Provide a cached SpeechTranscriptionService backed by shared Faster-Whisper recognizer."""
+    return SpeechTranscriptionService(recognizer=get_faster_whisper_recognizer())
+
+
+@lru_cache(maxsize=1)
 def get_benchmark_service() -> SpeechBenchmarkService:
     """Provide a cached SpeechBenchmarkService reusing shared recognizer instances."""
     return SpeechBenchmarkService(
@@ -201,16 +207,52 @@ def speech_status(
     return speech_service.get_status()
 
 
+def _resolve_transcribe_service(
+    engine: str,
+    vosk_service: SpeechTranscriptionService,
+) -> tuple[SpeechTranscriptionService, bool]:
+    """Resolve requested transcription service; returns (service, allow_vosk_fallback)."""
+    normalized = engine.strip().lower()
+    if normalized == "vosk" or (
+        normalized == "auto" and get_speech_service in app.dependency_overrides
+    ):
+        return vosk_service, False
+    whisper_svc = get_faster_whisper_speech_service()
+    if normalized == "faster-whisper":
+        return whisper_svc, False
+    if normalized == "auto":
+        if get_faster_whisper_recognizer().is_ready():
+            return whisper_svc, True
+        return vosk_service, False
+    raise ValueError("Unsupported speech engine. Choose 'auto', 'faster-whisper', or 'vosk'.")
+
+
 @app.post("/api/speech/transcribe", response_model=TranscriptionResponse, tags=["speech"])
 async def transcribe_speech(
     request: Request,
     file: UploadFile = File(...),
+    engine: str = Form(default="auto"),
     speech_service: SpeechTranscriptionService = Depends(get_speech_service),
 ):
-    """Transcribe an uploaded PCM WAV recording in a worker thread with timeout."""
+    """Transcribe an uploaded PCM WAV recording with selectable engine and safe fallback."""
     limited = _check_rate_limit(request)
     if limited is not None:
         return limited
+
+    try:
+        active_service, allow_fallback = _resolve_transcribe_service(engine, speech_service)
+    except ValueError as exc:
+        return JSONResponse(
+            status_code=400,
+            content=TranscriptionResponse(
+                status=TranscriptionStatus.INVALID_AUDIO,
+                text="",
+                engine=engine,
+                duration_ms=0.0,
+                audio_duration_seconds=0.0,
+                message=str(exc),
+            ).model_dump(),
+        )
 
     try:
         audio_bytes = await _read_bounded_upload(file)
@@ -220,7 +262,7 @@ async def transcribe_speech(
             content=TranscriptionResponse(
                 status=TranscriptionStatus.INVALID_AUDIO,
                 text="",
-                engine=speech_service.get_status().engine,
+                engine=active_service.get_status().engine,
                 duration_ms=0.0,
                 audio_duration_seconds=0.0,
                 message=str(exc),
@@ -229,16 +271,24 @@ async def transcribe_speech(
 
     try:
         result = await asyncio.wait_for(
-            run_in_threadpool(speech_service.transcribe_audio, audio_bytes),
+            run_in_threadpool(active_service.transcribe_audio, audio_bytes),
             timeout=settings.speech_timeout_seconds,
         )
+        if allow_fallback and result.status in {
+            TranscriptionStatus.MODEL_MISSING,
+            TranscriptionStatus.TRANSCRIPTION_FAILED,
+        }:
+            result = await asyncio.wait_for(
+                run_in_threadpool(speech_service.transcribe_audio, audio_bytes),
+                timeout=settings.speech_timeout_seconds,
+            )
     except asyncio.TimeoutError:
         return JSONResponse(
             status_code=504,
             content=TranscriptionResponse(
                 status=TranscriptionStatus.TRANSCRIPTION_FAILED,
                 text="",
-                engine=speech_service.get_status().engine,
+                engine=active_service.get_status().engine,
                 duration_ms=round(settings.speech_timeout_seconds * 1000.0, 2),
                 audio_duration_seconds=0.0,
                 message="Speech transcription timed out.",

@@ -57,30 +57,24 @@ export function Header({
             <svg viewBox="0 0 36 36" width="26" height="26" fill="none">
               <polygon
                 points="18,2 33,10 33,26 18,34 3,26 3,10"
-                stroke="url(#vxGrad)"
-                strokeWidth="2.4"
-                fill="rgba(34, 211, 238, 0.12)"
+                stroke="#e2e8f0"
+                strokeWidth="2"
+                fill="rgba(255, 255, 255, 0.04)"
               />
               <path
                 d="M11 12 L18 25 L25 12"
-                stroke="#22d3ee"
-                strokeWidth="2.8"
+                stroke="#ffffff"
+                strokeWidth="2.6"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
-              <circle cx="18" cy="11" r="2.2" fill="#a855f7" />
-              <defs>
-                <linearGradient id="vxGrad" x1="3" y1="2" x2="33" y2="34">
-                  <stop offset="0%" stopColor="#22d3ee" />
-                  <stop offset="100%" stopColor="#a855f7" />
-                </linearGradient>
-              </defs>
+              <circle cx="18" cy="11" r="2.2" fill="#3b82f6" />
             </svg>
           </div>
           <div className="vx-brand-copy">
             <div className="vx-title-row">
               <h1 className="vx-title">VOXARE</h1>
-              <span className="vx-pill vx-pill-purple">PS-AI-01</span>
+              <span className="vx-pill vx-pill-silver">PS-AI-01</span>
             </div>
             <p className="vx-subtitle">Speak • Plan • Play</p>
           </div>

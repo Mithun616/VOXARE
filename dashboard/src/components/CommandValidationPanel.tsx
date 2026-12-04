@@ -12,6 +12,7 @@ interface CommandValidationPanelProps {
   executionOutcome: ExecutionOutcome | null;
   pipelineError: string | null;
   correctionConfirmed: boolean;
+  isBusy: boolean;
   onConfirmCorrection: () => void;
 }
 
@@ -22,6 +23,7 @@ export function CommandValidationPanel({
   executionOutcome,
   pipelineError,
   correctionConfirmed,
+  isBusy,
   onConfirmCorrection,
 }: CommandValidationPanelProps) {
   let displayStatus: string = evaluation.statusLabel;
@@ -58,7 +60,7 @@ export function CommandValidationPanel({
           <h2 id="vx-validation-heading" className="vx-panel-title">
             Command &amp; Validation
           </h2>
-          <span className="vx-tag vx-tag-purple">
+          <span className="vx-tag vx-tag-muted">
             {executionMode === "mock_arena" ? "Mock Arena" : "Advisory Only"}
           </span>
         </div>
@@ -68,28 +70,20 @@ export function CommandValidationPanel({
       </div>
 
       <div className="vx-validation-rows">
-        <div className="vx-val-item">
-          <span className="vx-field-label">Original Recognized Transcript</span>
-          <p className="vx-val-value">
-            {parsedCommand?.original_transcript
-              ? `“${parsedCommand.original_transcript}”`
-              : "Waiting for voice command..."}
-          </p>
-        </div>
-
         {(parsedCommand?.proposed_transcript || parsedCommand?.confirmation_required) && (
           <div className="vx-val-item vx-correction-box">
             <div className="vx-correction-head">
               <span className="vx-field-label">
                 {parsedCommand.proposed_transcript
                   ? "Proposed Safe Correction"
-                  : "Confidence / Ambiguity Gate"}
+                  : "Confirmation Required"}
               </span>
               {parsedCommand.confirmation_required && !correctionConfirmed && (
                 <button
                   type="button"
                   className="vx-confirm-btn"
                   onClick={onConfirmCorrection}
+                  disabled={isBusy}
                 >
                   Confirm Interpretation
                 </button>
@@ -109,22 +103,22 @@ export function CommandValidationPanel({
 
         <div className="vx-entity-grid" aria-label="Parsed command breakdown">
           <div className="vx-val-item">
-            <span className="vx-field-label">Action</span>
-            <p className="vx-val-value">{primaryAction ? primaryAction.action : "—"}</p>
+            <span className="vx-field-label">Card</span>
+            <p className="vx-val-value">{evaluation.hasCommand ? evaluation.cardName : "--"}</p>
           </div>
           <div className="vx-val-item">
-            <span className="vx-field-label">Card</span>
-            <p className="vx-val-value">{evaluation.cardName}</p>
+            <span className="vx-field-label">Action</span>
+            <p className="vx-val-value">{primaryAction ? primaryAction.action : "--"}</p>
           </div>
           <div className="vx-val-item">
             <span className="vx-field-label">Lane / Side</span>
             <p className="vx-val-value">
-              {primaryAction ? primaryAction.target_side : "—"}
+              {primaryAction ? primaryAction.target_side : "--"}
             </p>
           </div>
           <div className="vx-val-item">
             <span className="vx-field-label">Location</span>
-            <p className="vx-val-value">{evaluation.targetLabel}</p>
+            <p className="vx-val-value">{evaluation.hasCommand ? evaluation.targetLabel : "--"}</p>
           </div>
         </div>
 
@@ -150,15 +144,23 @@ export function CommandValidationPanel({
           </div>
         )}
 
-        <div className="vx-val-item vx-suggested-box">
+        <div
+          className={`vx-val-item vx-suggested-box ${
+            executionOutcome?.executed
+              ? "is-outcome-ok"
+              : executionOutcome && !executionOutcome.decision.valid
+                ? "is-outcome-err"
+                : ""
+          }`}
+        >
           <span className="vx-field-label">
             {executionOutcome
               ? executionOutcome.executed
-                ? "Mock Arena Execution Outcome"
+                ? "Mock Arena Execution"
                 : executionOutcome.blocked_by_safety_policy
-                  ? "Advisory Policy Gate (Read-Only)"
-                  : "Decision Engine Validation"
-              : "Advisory Preview (Not Executed)"}
+                  ? "Advisory Only (Not Executed)"
+                  : "Validation Rejection Reason"
+              : "Execution & Safety Feedback"}
           </span>
           <p className="vx-val-suggested">
             {executionOutcome ? executionOutcome.message : evaluation.suggestedAction}

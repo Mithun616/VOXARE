@@ -10,7 +10,7 @@ export function ActivityLog({ events }: ActivityLogProps) {
       <div className="vx-panel-header">
         <div className="vx-panel-heading">
           <h2 id="vx-activity-heading" className="vx-panel-title">Activity Log</h2>
-          <span className="vx-tag vx-tag-purple">Demo Events</span>
+          <span className="vx-tag vx-tag-muted">Session Events</span>
         </div>
         <span className="vx-count-chip">{events.length}</span>
       </div>

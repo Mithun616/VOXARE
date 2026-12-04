@@ -2,6 +2,8 @@ import type {
   BackendStatus,
   BenchmarkResponse,
   SpeechEnginesResponse,
+  SpeechLocaleChoice,
+  TranscribeEngineChoice,
   VoiceCaptureState,
   VoiceMode,
 } from "../types/dashboard";
@@ -9,10 +11,18 @@ import { WaveformVisualizer } from "./WaveformVisualizer";
 
 interface VoiceCommandPanelProps {
   mode: VoiceMode;
+  engineChoice: TranscribeEngineChoice;
+  speechLocale: SpeechLocaleChoice;
+  webSpeechSupported: boolean;
   captureState: VoiceCaptureState;
   waveformLevels: number[];
+  recordingSeconds: number;
+  activeEngineName: string | null;
+  interimText: string;
   recognizedText: string;
   errorMessage: string | null;
+  canFallbackOffline: boolean;
+  micSignalDbfs: number | null;
   transcriptionDurationMs: number | null;
   audioDurationSeconds: number | null;
   asrConfidence: number | null;
@@ -22,6 +32,9 @@ interface VoiceCommandPanelProps {
   saveSampleLocally: boolean;
   benchmarkResult: BenchmarkResponse | null;
   onModeChange: (mode: VoiceMode) => void;
+  onEngineChoiceChange: (engine: TranscribeEngineChoice) => void;
+  onSpeechLocaleChange: (locale: SpeechLocaleChoice) => void;
+  onFallbackToOffline: () => void;
   onExpectedTranscriptChange: (value: string) => void;
   onSaveSampleChange: (checked: boolean) => void;
   onStartRecording: () => void;
@@ -30,10 +43,18 @@ interface VoiceCommandPanelProps {
 
 export function VoiceCommandPanel({
   mode,
+  engineChoice,
+  speechLocale,
+  webSpeechSupported,
   captureState,
   waveformLevels,
+  recordingSeconds,
+  activeEngineName,
+  interimText,
   recognizedText,
   errorMessage,
+  canFallbackOffline,
+  micSignalDbfs,
   transcriptionDurationMs,
   audioDurationSeconds,
   asrConfidence,
@@ -43,6 +64,9 @@ export function VoiceCommandPanel({
   saveSampleLocally,
   benchmarkResult,
   onModeChange,
+  onEngineChoiceChange,
+  onSpeechLocaleChange,
+  onFallbackToOffline,
   onExpectedTranscriptChange,
   onSaveSampleChange,
   onStartRecording,
@@ -53,12 +77,14 @@ export function VoiceCommandPanel({
 
   const stateLabel =
     captureState === "listening"
-      ? "Listening"
+      ? `Listening (${recordingSeconds.toFixed(1)}s)`
       : captureState === "processing"
-        ? "Processing"
+        ? "Transcribing..."
         : captureState === "error"
           ? "Error"
-          : "Idle";
+          : recognizedText
+            ? "Ready"
+            : "Idle";
 
   const handleMicClick = () => {
     if (isProcessing) return;
@@ -69,12 +95,27 @@ export function VoiceCommandPanel({
     }
   };
 
+  const transcriptDisplay = isListening
+    ? interimText
+      ? `“${interimText}”`
+      : engineChoice === "web-speech" && mode === "transcribe"
+        ? "Listening via Web Speech API... speak now, then press Stop."
+        : "Listening... speak your command, then press Stop."
+    : isProcessing
+      ? mode === "benchmark"
+        ? "Running Vosk then Faster-Whisper..."
+        : "Transcribing offline speech..."
+      : recognizedText
+        ? `"${recognizedText}"`
+        : "Speak your command.";
+
   return (
     <section className="vx-panel" aria-labelledby="vx-voice-heading">
       <div className="vx-panel-header">
         <div className="vx-panel-heading">
-          <h2 id="vx-voice-heading" className="vx-panel-title">Voice &amp; Speech</h2>
-          <span className="vx-tag vx-tag-cyan">Offline STT</span>
+          <h2 id="vx-voice-heading" className="vx-panel-title">
+            Voice Assistant
+          </h2>
         </div>
         <span className={`vx-state-chip state-${captureState}`} role="status" aria-live="polite">
           {stateLabel}
@@ -104,8 +145,47 @@ export function VoiceCommandPanel({
         </button>
       </div>
 
+      {mode === "transcribe" && (
+        <div className="vx-engine-picker">
+          <label className="vx-field-label" htmlFor="vx-engine-select">
+            Recognition Engine
+          </label>
+          <div className="vx-engine-select-row">
+            <select
+              id="vx-engine-select"
+              className="vx-select vx-select-full"
+              aria-label="Speech recognition engine"
+              value={engineChoice}
+              onChange={(e) => onEngineChoiceChange(e.target.value as TranscribeEngineChoice)}
+              disabled={isListening || isProcessing}
+            >
+              <option value="auto">Auto (Faster-Whisper → Vosk Fallback, Offline)</option>
+              <option value="faster-whisper">Faster-Whisper (base.en, Offline)</option>
+              <option value="vosk">Vosk (small-en-us, Offline)</option>
+              <option value="web-speech" disabled={!webSpeechSupported}>
+                {webSpeechSupported
+                  ? "Browser Web Speech API (Online Cloud)"
+                  : "Web Speech API (Unsupported in this browser)"}
+              </option>
+            </select>
+            {engineChoice === "web-speech" && (
+              <select
+                className="vx-select vx-locale-select"
+                aria-label="Web Speech accent language"
+                value={speechLocale}
+                onChange={(e) => onSpeechLocaleChange(e.target.value as SpeechLocaleChoice)}
+                disabled={isListening || isProcessing}
+              >
+                <option value="en-US">en-US</option>
+                <option value="en-IN">en-IN</option>
+              </select>
+            )}
+          </div>
+        </div>
+      )}
+
       {backendStatus === "connected" && enginesInfo && (
-        <div className="vx-engines-bar">
+        <div className="vx-engines-bar" aria-label="Detected speech engines and hardware">
           {enginesInfo.engines.map((eng) => (
             <span
               key={eng.engine}
@@ -126,13 +206,13 @@ export function VoiceCommandPanel({
       {mode === "benchmark" && (
         <div className="vx-bench-inputs">
           <label className="vx-field-label" htmlFor="vx-expected-input">
-            Expected Ground-Truth Transcript (Optional, for WER)
+            Expected Transcript (Optional WER Ground Truth)
           </label>
           <input
             id="vx-expected-input"
             type="text"
             className="vx-text-input"
-            placeholder="e.g., Play Fireball near the left bridge."
+            placeholder="e.g., Deploy Valkyrie at the left lane."
             value={expectedTranscript}
             onChange={(e) => onExpectedTranscriptChange(e.target.value)}
             disabled={isListening || isProcessing}
@@ -144,12 +224,16 @@ export function VoiceCommandPanel({
               onChange={(e) => onSaveSampleChange(e.target.checked)}
               disabled={isListening || isProcessing}
             />
-            <span>Save WAV + manifest locally (assets/audio/benchmark/)</span>
+            <span>Save WAV locally (assets/audio/benchmark/)</span>
           </label>
         </div>
       )}
 
-      <WaveformVisualizer captureState={captureState} levels={waveformLevels} />
+      <WaveformVisualizer
+        captureState={captureState}
+        levels={waveformLevels}
+        recordingSeconds={recordingSeconds}
+      />
 
       <div className="vx-mic-row">
         <button
@@ -163,8 +247,8 @@ export function VoiceCommandPanel({
           <span className="vx-mic-ring" aria-hidden="true" />
           <svg
             viewBox="0 0 24 24"
-            width="24"
-            height="24"
+            width="22"
+            height="22"
             fill="none"
             stroke="currentColor"
             strokeWidth="2"
@@ -187,50 +271,52 @@ export function VoiceCommandPanel({
             {isListening
               ? mode === "benchmark"
                 ? "Stop & Bench"
-                : "Stop & Send"
+                : "Stop"
               : isProcessing
-                ? "Running..."
-                : "Start Mic"}
+                ? "Working"
+                : "Speak"}
           </span>
         </button>
 
         <div className="vx-transcript-box" aria-live="polite">
-          <span className="vx-field-label">
-            {mode === "benchmark" ? "Vosk / Primary Raw Output" : "Recognized Transcript"}
-          </span>
-          <p className={`vx-transcript-text ${!recognizedText ? "is-placeholder" : ""}`}>
-            {isListening
-              ? "Recording 16 kHz WAV from microphone..."
-              : isProcessing
-                ? mode === "benchmark"
-                  ? "Running Vosk then faster-whisper sequentially..."
-                  : "Running offline speech recognition..."
-                : recognizedText
-                  ? `"${recognizedText}"`
-                  : "Press Start Mic, speak a command, then Stop."}
+          <span className="vx-field-label">Original Recognized Transcript</span>
+          <p className={`vx-transcript-text ${!recognizedText && !interimText ? "is-placeholder" : ""}`}>
+            {transcriptDisplay}
           </p>
         </div>
       </div>
 
-      <div className="vx-live-metrics" aria-label="Live speech telemetry">
+      <div className="vx-live-metrics" aria-label="Actual live speech telemetry">
+        <div className="vx-metric-cell">
+          <span className="vx-field-label">Engine</span>
+          <strong>{activeEngineName ?? "--"}</strong>
+        </div>
         <div className="vx-metric-cell">
           <span className="vx-field-label">Clip</span>
-          <strong>{audioDurationSeconds !== null ? `${audioDurationSeconds.toFixed(2)}s` : "—"}</strong>
+          <strong>{audioDurationSeconds !== null ? `${audioDurationSeconds.toFixed(2)}s` : "--"}</strong>
         </div>
         <div className="vx-metric-cell">
           <span className="vx-field-label">Latency</span>
           <strong>
-            {transcriptionDurationMs !== null ? `${transcriptionDurationMs.toFixed(0)} ms` : "—"}
+            {transcriptionDurationMs !== null ? `${transcriptionDurationMs.toFixed(0)} ms` : "--"}
           </strong>
         </div>
         <div className="vx-metric-cell">
-          <span className="vx-field-label">ASR Conf</span>
-          <strong>{asrConfidence !== null ? `${Math.round(asrConfidence * 100)}%` : "—"}</strong>
+          <span className="vx-field-label">Confidence</span>
+          <strong>
+            {asrConfidence !== null ? `${Math.round(asrConfidence * 100)}%` : "Not measured"}
+          </strong>
         </div>
       </div>
 
+      {micSignalDbfs !== null && micSignalDbfs < -40 && (
+        <div className="vx-info-banner" role="status">
+          Low microphone input detected ({micSignalDbfs.toFixed(1)} dBFS); speak closer or check input gain.
+        </div>
+      )}
+
       {mode === "benchmark" && benchmarkResult && (
-        <div className="vx-bench-results">
+        <div className="vx-bench-results" aria-label="Live benchmark comparison results">
           <div className="vx-bench-summary">
             <span>{benchmarkResult.summary_note}</span>
             {benchmarkResult.saved_sample_path && (
@@ -257,16 +343,15 @@ export function VoiceCommandPanel({
                     </p>
                     <div className="vx-bench-metrics">
                       <span>Latency: {item.latency_ms.toFixed(0)} ms</span>
-                      {item.wer !== null && <span>WER: {(item.wer * 100).toFixed(1)}%</span>}
+                      <span>
+                        WER: {item.wer !== null ? `${(item.wer * 100).toFixed(1)}%` : "--"}
+                      </span>
                       {item.card_match !== null && (
-                        <span>Card: {item.card_match ? "OK" : "Miss"}</span>
+                        <span>Card: {item.card_match ? "Match" : "Miss"}</span>
                       )}
-                      {item.lane_match !== null && (
-                        <span>Lane: {item.lane_match ? "OK" : "Miss"}</span>
-                      )}
-                      {item.confidence !== null && (
-                        <span>Conf: {Math.round(item.confidence * 100)}%</span>
-                      )}
+                      <span>
+                        Conf: {item.confidence !== null ? `${Math.round(item.confidence * 100)}%` : "Not measured"}
+                      </span>
                     </div>
                   </>
                 )}
@@ -278,7 +363,16 @@ export function VoiceCommandPanel({
 
       {errorMessage && (
         <div className="vx-error-banner" role="alert">
-          {errorMessage}
+          <div>{errorMessage}</div>
+          {canFallbackOffline && (
+            <button
+              type="button"
+              className="vx-confirm-btn vx-fallback-btn"
+              onClick={onFallbackToOffline}
+            >
+              Switch to Offline Engine
+            </button>
+          )}
         </div>
       )}
     </section>

@@ -6,9 +6,10 @@ changing API routes or frontend code.
 """
 
 import io
+import math
 import wave
 from abc import ABC, abstractmethod
-from typing import Tuple
+from typing import Dict, Tuple
 
 import numpy as np
 
@@ -120,6 +121,46 @@ def decode_and_validate_wav(
         samples = np.clip(np.round(resampled), -32768, 32767).astype(np.int16)
 
     return samples.tobytes(), target_sample_rate, round(duration_seconds, 3)
+
+
+def preprocess_pcm16_for_asr(pcm_bytes: bytes) -> Tuple[bytes, Dict[str, float]]:
+    """Remove DC offset and apply conservative peak-safe normalization for quiet mics.
+
+    Preserves near-silent clips without amplifying background noise to full scale,
+    and leaves normal-level studio/TTS audio effectively unchanged.
+    """
+    if not pcm_bytes:
+        return pcm_bytes, {"rms_dbfs": -96.0, "peak_dbfs": -96.0, "gain_applied": 1.0}
+
+    samples = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+    if len(samples) == 0:
+        return pcm_bytes, {"rms_dbfs": -96.0, "peak_dbfs": -96.0, "gain_applied": 1.0}
+
+    # Subtract DC bias caused by cheap laptop/USB codec front-ends
+    samples = samples - float(np.mean(samples))
+
+    rms = float(np.sqrt(np.mean(samples * samples)))
+    peak = float(np.max(np.abs(samples)))
+    rms_dbfs = round(20.0 * math.log10(max(rms, 1e-5)), 2)
+    peak_dbfs = round(20.0 * math.log10(max(peak, 1e-5)), 2)
+
+    gain = 1.0
+    # Boost only genuinely quiet speech (RMS between -48 dBFS and -20 dBFS -> target ~0.12 RMS)
+    if 0.004 < rms < 0.08 and peak > 1e-4:
+        desired_gain = 0.12 / rms
+        max_safe_gain = 0.85 / peak
+        gain = min(6.0, desired_gain, max_safe_gain)
+        gain = max(1.0, gain)
+
+    if gain > 1.01:
+        samples = samples * gain
+
+    conditioned = np.clip(np.round(samples * 32767.0), -32768, 32767).astype(np.int16)
+    return conditioned.tobytes(), {
+        "rms_dbfs": rms_dbfs,
+        "peak_dbfs": peak_dbfs,
+        "gain_applied": round(gain, 2),
+    }
 
 
 class SpeechRecognizer(ABC):

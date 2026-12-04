@@ -1,14 +1,19 @@
 /**
  * Browser microphone capture utility using Web Audio API.
- * Records mono audio and encodes a 16 kHz 16-bit PCM WAV Blob suitable for
- * offline Vosk transcription without requiring ffmpeg on the backend.
+ * Uses OfflineAudioContext anti-aliased polyphase resampling (when supported)
+ * to convert hardware sample rates (44.1 / 48 kHz) into 16 kHz mono 16-bit PCM WAV.
  */
 
 const TARGET_SAMPLE_RATE = 16000;
+const TRAILING_FLUSH_MS = 120;
 
 export interface RecordedAudioResult {
   blob: Blob;
   durationSeconds: number;
+  rmsDbfs: number;
+  peakDbfs: number;
+  inputSampleRate: number;
+  resampler: "offline-audio-context" | "linear-fallback";
 }
 
 export class MicrophoneSession {
@@ -36,6 +41,7 @@ export class MicrophoneSession {
         channelCount: 1,
         echoCancellation: true,
         noiseSuppression: true,
+        autoGainControl: true,
       },
     });
 
@@ -76,6 +82,10 @@ export class MicrophoneSession {
   }
 
   async stop(): Promise<RecordedAudioResult> {
+    // Allow trailing audio buffers (~120 ms) to drain before stopping capture.
+    if (this.active) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, TRAILING_FLUSH_MS));
+    }
     this.active = false;
     await this.cleanupNodes();
 
@@ -87,12 +97,17 @@ export class MicrophoneSession {
     }
 
     const durationSeconds = merged.length / this.inputSampleRate;
-    const resampled = resampleLinear(merged, this.inputSampleRate, TARGET_SAMPLE_RATE);
+    const { rmsDbfs, peakDbfs } = measureSignalLevels(merged);
+    const { samples: resampled, method } = await resampleTo16kHz(merged, this.inputSampleRate);
     const wavBuffer = encodePcm16Wav(resampled, TARGET_SAMPLE_RATE);
 
     return {
       blob: new Blob([wavBuffer], { type: "audio/wav" }),
       durationSeconds: Number(durationSeconds.toFixed(2)),
+      rmsDbfs,
+      peakDbfs,
+      inputSampleRate: this.inputSampleRate,
+      resampler: method,
     };
   }
 
@@ -161,6 +176,64 @@ function mergeFloat32Chunks(chunks: Float32Array[]): Float32Array {
   return merged;
 }
 
+function measureSignalLevels(samples: Float32Array): { rmsDbfs: number; peakDbfs: number } {
+  let sumSq = 0;
+  let peak = 0;
+  for (let i = 0; i < samples.length; i += 1) {
+    const val = samples[i];
+    sumSq += val * val;
+    const abs = Math.abs(val);
+    if (abs > peak) peak = abs;
+  }
+  const rms = Math.sqrt(sumSq / Math.max(1, samples.length));
+  return {
+    rmsDbfs: Number((20 * Math.log10(Math.max(rms, 1e-5))).toFixed(1)),
+    peakDbfs: Number((20 * Math.log10(Math.max(peak, 1e-5))).toFixed(1)),
+  };
+}
+
+async function resampleTo16kHz(
+  samples: Float32Array,
+  sourceRate: number
+): Promise<{ samples: Float32Array; method: "offline-audio-context" | "linear-fallback" }> {
+  if (sourceRate === TARGET_SAMPLE_RATE) {
+    return { samples, method: "offline-audio-context" };
+  }
+
+  const OfflineCtx =
+    window.OfflineAudioContext ||
+    (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext })
+      .webkitOfflineAudioContext;
+
+  if (OfflineCtx) {
+    try {
+      const durationSec = samples.length / sourceRate;
+      const targetFrames = Math.max(1, Math.round(durationSec * TARGET_SAMPLE_RATE));
+      const offline = new OfflineCtx(1, targetFrames, TARGET_SAMPLE_RATE);
+      const buffer = offline.createBuffer(1, samples.length, sourceRate);
+      buffer.copyToChannel(new Float32Array(samples), 0);
+
+      const src = offline.createBufferSource();
+      src.buffer = buffer;
+      src.connect(offline.destination);
+      src.start(0);
+
+      const rendered = await offline.startRendering();
+      return {
+        samples: new Float32Array(rendered.getChannelData(0)),
+        method: "offline-audio-context",
+      };
+    } catch {
+      // Fall back cleanly if browser rejects OfflineAudioContext sample count/context.
+    }
+  }
+
+  return {
+    samples: resampleLinear(samples, sourceRate, TARGET_SAMPLE_RATE),
+    method: "linear-fallback",
+  };
+}
+
 function resampleLinear(
   samples: Float32Array,
   sourceRate: number,
@@ -195,8 +268,8 @@ function encodePcm16Wav(samples: Float32Array, sampleRate: number): ArrayBuffer 
   view.setUint32(4, 36 + dataLength, true);
   writeAscii(view, 8, "WAVE");
   writeAscii(view, 12, "fmt ");
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true); // Audio format = PCM
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
   view.setUint16(22, numChannels, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * numChannels * bytesPerSample, true);
@@ -232,7 +305,6 @@ function computeWaveformBands(samples: Float32Array, bandCount: number): number[
       sumSq += samples[j] * samples[j];
     }
     const rms = end > start ? Math.sqrt(sumSq / (end - start)) : 0;
-    // Scale gently so quiet speech remains visible cleanly without clipping at 1.0
     bands.push(Number(Math.min(1, rms * 5.5).toFixed(3)));
   }
   return bands;

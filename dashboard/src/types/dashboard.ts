@@ -4,6 +4,10 @@ export type VoiceCaptureState = "idle" | "listening" | "processing" | "error";
 
 export type VoiceMode = "transcribe" | "benchmark";
 
+export type TranscribeEngineChoice = "auto" | "faster-whisper" | "vosk" | "web-speech";
+
+export type SpeechLocaleChoice = "en-US" | "en-IN";
+
 export type ExecutionMode = "mock_arena" | "advisory_only";
 
 export type SpeechEngineStatus = "ready" | "model_missing" | "engine_unavailable" | "unknown";
