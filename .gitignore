@@ -1,0 +1,47 @@
+# Python virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python cache and build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment variables and local secrets
+.env
+.env.*
+!.env.example
+
+# Speech and ML models (large local downloads at repo root)
+/models/
+vosk-model*/
+*.zip
+*.tar.gz
+
+# React / Vite / Node (for dashboard/)
+dashboard/node_modules/
+dashboard/dist/
+dashboard/.vite/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Editors and OS files
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Duplicate misspelled screenshots folder (originals preserved locally; tracked under assets/screenshots/)
+assests/

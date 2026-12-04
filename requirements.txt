@@ -1,0 +1,20 @@
+# VOXARE Python dependencies
+# Install inside your Python 3.11 virtual environment:
+#   pip install -r requirements.txt
+#
+# Additional dependencies for later milestones (such as vosk for Milestone 3)
+# will be added when those modules are implemented.
+
+# Backend API and validation (Milestone 1)
+fastapi>=0.110.0
+uvicorn>=0.24.0
+pydantic>=2.0.0
+
+# Computer vision and image loading (Milestone 2A)
+opencv-python>=4.9.0
+numpy>=1.26.0
+pillow>=10.0.0
+
+# Testing
+httpx>=0.27.0
+pytest>=8.0.0
