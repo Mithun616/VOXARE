@@ -2,11 +2,16 @@ import type {
   BackendStatus,
   BenchmarkResponse,
   CommandParseResponse,
+  HumanEvalLocaleRun,
   ParserErrorInfo,
   SpeechEnginesResponse,
+  SpeechLocaleChoice,
   VoiceCaptureState,
 } from "../types/dashboard";
+import { CLASH_COMMON_COMMAND_PHRASES } from "../utils/clashVocabulary";
 import { WaveformVisualizer } from "./WaveformVisualizer";
+
+const HUMAN_EVAL_PROMPTS = CLASH_COMMON_COMMAND_PHRASES.slice(0, 6);
 
 interface BenchmarkViewProps {
   captureState: VoiceCaptureState;
@@ -15,6 +20,9 @@ interface BenchmarkViewProps {
   expectedTranscript: string;
   saveSampleLocally: boolean;
   benchmarkResult: BenchmarkResponse | null;
+  humanEvalRuns: HumanEvalLocaleRun[];
+  webSpeechSupported: boolean;
+  interimText: string;
   parsedCommand: CommandParseResponse | null;
   recognizedText: string;
   errorMessage: string | null;
@@ -25,6 +33,8 @@ interface BenchmarkViewProps {
   onSaveSampleChange: (checked: boolean) => void;
   onStartRecording: () => void;
   onStopRecording: () => void;
+  onRunWebSpeechLocaleEval: (locale: SpeechLocaleChoice) => void;
+  onClearHumanEvalRuns: () => void;
 }
 
 export function BenchmarkView({
@@ -34,6 +44,9 @@ export function BenchmarkView({
   expectedTranscript,
   saveSampleLocally,
   benchmarkResult,
+  humanEvalRuns,
+  webSpeechSupported,
+  interimText,
   parsedCommand,
   recognizedText,
   errorMessage,
@@ -44,6 +57,8 @@ export function BenchmarkView({
   onSaveSampleChange,
   onStartRecording,
   onStopRecording,
+  onRunWebSpeechLocaleEval,
+  onClearHumanEvalRuns,
 }: BenchmarkViewProps) {
   const isListening = captureState === "listening";
   const isProcessing = captureState === "processing";
@@ -57,6 +72,25 @@ export function BenchmarkView({
     }
   };
 
+  const handleExportHumanRuns = () => {
+    const payload = JSON.stringify(
+      {
+        source: "real_human_microphone_capture",
+        prompts: HUMAN_EVAL_PROMPTS,
+        runs: humanEvalRuns,
+      },
+      null,
+      2
+    );
+    const blob = new Blob([payload], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "voxare_human_eval_runs.json";
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <section className="vx-benchmark-view" aria-labelledby="vx-benchmark-heading">
       <div className="vx-bench-header">
@@ -65,7 +99,7 @@ export function BenchmarkView({
             Speech Engine Benchmark
           </h2>
           <p className="vx-bench-subtitle">
-            Record one voice command and evaluate Vosk vs Faster-Whisper side by side on the exact same 16 kHz mono WAV clip.
+            Compare Vosk vs Faster-Whisper on identical recorded WAV audio, or evaluate live human speech across en-IN and en-US.
           </p>
         </div>
 
@@ -90,6 +124,23 @@ export function BenchmarkView({
       </div>
 
       <div className="vx-bench-controls-card">
+        <div className="vx-prompt-chips-wrap">
+          <span className="vx-field-label">Human-Voice Evaluation Prompt Presets</span>
+          <div className="vx-prompt-chips">
+            {HUMAN_EVAL_PROMPTS.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                className={`vx-prompt-chip ${expectedTranscript === prompt ? "active" : ""}`}
+                onClick={() => onExpectedTranscriptChange(prompt)}
+                disabled={isListening || isProcessing}
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="vx-bench-form-row">
           <div className="vx-bench-input-group">
             <label className="vx-field-label" htmlFor="vx-expected-input">
@@ -160,6 +211,33 @@ export function BenchmarkView({
               levels={waveformLevels}
               recordingSeconds={recordingSeconds}
             />
+            {isListening && interimText && (
+              <p className="vx-val-reason" style={{ marginTop: 6 }}>
+                Interim (not executed): &ldquo;{interimText}&rdquo;
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="vx-locale-eval-bar">
+          <span className="vx-field-label">Browser Web Speech Locale Comparison (Human Mic)</span>
+          <div className="vx-locale-eval-actions">
+            <button
+              type="button"
+              className="vx-reset-btn"
+              onClick={() => onRunWebSpeechLocaleEval("en-IN")}
+              disabled={!webSpeechSupported || isListening || isProcessing}
+            >
+              Capture en-IN (Web Speech)
+            </button>
+            <button
+              type="button"
+              className="vx-reset-btn"
+              onClick={() => onRunWebSpeechLocaleEval("en-US")}
+              disabled={!webSpeechSupported || isListening || isProcessing}
+            >
+              Capture en-US (Web Speech)
+            </button>
           </div>
         </div>
       </div>
@@ -267,6 +345,58 @@ export function BenchmarkView({
               </p>
             </div>
           )}
+        </div>
+      )}
+
+      {humanEvalRuns.length > 0 && (
+        <div className="vx-locale-eval-panel" aria-label="Recorded human locale evaluation log">
+          <div className="vx-bench-header">
+            <div>
+              <span className="vx-field-label">Human-Voice Locale Comparison Log</span>
+              <p className="vx-val-reason">
+                Recorded directly from live browser microphone runs ({humanEvalRuns.length} entries).
+              </p>
+            </div>
+            <div className="vx-setting-actions">
+              <button type="button" className="vx-reset-btn" onClick={handleExportHumanRuns}>
+                Export JSON
+              </button>
+              <button type="button" className="vx-reset-btn" onClick={onClearHumanEvalRuns}>
+                Clear Log
+              </button>
+            </div>
+          </div>
+
+          <div className="vx-eval-table-wrap">
+            <table className="vx-eval-table">
+              <thead>
+                <tr>
+                  <th>Locale</th>
+                  <th>Expected</th>
+                  <th>Raw Transcript</th>
+                  <th>Latency</th>
+                  <th>Confidence</th>
+                  <th>Biasing</th>
+                </tr>
+              </thead>
+              <tbody>
+                {humanEvalRuns.map((run) => (
+                  <tr key={run.id}>
+                    <td>{run.localeOrEngine}</td>
+                    <td>{run.expectedTranscript || "--"}</td>
+                    <td>{run.failed ? run.error || "Failed" : `"${run.rawTranscript}"`}</td>
+                    <td>{run.latencyMs} ms</td>
+                    <td>
+                      {run.confidence !== null && Number.isFinite(run.confidence)
+                        ? `${Math.round(run.confidence * 100)}%`
+                        : "Not measured"}
+                    </td>
+                    <td>{run.biasingApplied ? "Active" : "Unsupported"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </section>

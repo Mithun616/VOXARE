@@ -86,10 +86,11 @@ class CommandParseRequest(BaseModel):
 
 
 class CommandParseResponse(BaseModel):
-    """Structured output preserving original text, proposed corrections, and parsed actions."""
+    """Structured output preserving original text, suggested interpretation, and parsed actions."""
 
     original_transcript: str
     proposed_transcript: Optional[str] = None
+    suggested_interpretation: Optional[str] = None
     actions: List[ParsedAction] = Field(default_factory=list)
     corrections: List[TranscriptCorrection] = Field(default_factory=list)
     asr_confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)

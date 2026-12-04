@@ -34,7 +34,19 @@ Accuracy percentages matched across both verification runs; mean latency varies 
 ### Critical Synthetic-Audio Limitation
 These metrics are measured **exclusively** on clean synthetic Windows SAPI speech. They do **not** establish real-world recognition accuracy across diverse human voices, regional accents, overlapping game sound effects, background noise, or varied hardware microphones. End-to-end human speech quality remains to be measured locally by recording real samples in the companion dashboard (`assets/audio/benchmark/`).
 
-## 2. Calibrated HUD & Elixir Benchmark (`assets/screenshots/`)
+## 2. Repeatable Human-Voice Evaluation Protocol (`en-IN` / `en-US` / `faster-whisper` / `vosk`)
+
+- **Evaluation Harness:** `backend/speech/human_eval.py` (`evaluate_human_manifest`, `score_utterance`, `aggregate_evaluations`).
+- **Required Real-Microphone Commands (`HUMAN_EVAL_PROMPTS`):**
+  1. `"Play Fireball on the left lane."`
+  2. `"Deploy Giant at the right bridge."`
+  3. `"Play Valkyrie on the left lane."`
+  4. `"Use Arrows on the right lane."`
+  5. `"Deploy Hog Rider at the right bridge."`
+  6. `"Play Musketeer in the center."`
+- **Dashboard Capture Workflow:** Open the **Benchmark (Vosk vs Whisper)** tab in VOXARE, select each prompt preset, enable local WAV saving (`Save WAV locally`), and record live human microphone runs for **Vosk + Faster-Whisper**, **Web Speech (`en-IN`)**, and **Web Speech (`en-US`)**. Export the browser capture log (`Export JSON`) and run `python -m backend.speech.human_eval --manifest <manifest.json>` to compute WER, exact command match, card/action/lane-location accuracy, mean latency (`ms`), and failed recognition rate strictly from real human recordings (never synthetic TTS).
+
+## 3. Calibrated HUD & Elixir Benchmark (`assets/screenshots/`)
 
 Verified directly against bundled `720x1600` Clash Royale screenshots via `backend/vision/hud_analyzer.py` (`tests/test_hud_analyzer.py`):
 

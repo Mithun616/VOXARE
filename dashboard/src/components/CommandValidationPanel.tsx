@@ -7,6 +7,7 @@ import type {
 
 interface CommandValidationPanelProps {
   parsedCommand: CommandParseResponse | null;
+  confirmedCommand: string | null;
   evaluation: ValidationEvaluation;
   executionMode: ExecutionMode;
   executionOutcome: ExecutionOutcome | null;
@@ -18,6 +19,7 @@ interface CommandValidationPanelProps {
 
 export function CommandValidationPanel({
   parsedCommand,
+  confirmedCommand,
   evaluation,
   executionMode,
   executionOutcome,
@@ -51,8 +53,8 @@ export function CommandValidationPanel({
     }
   } else if (parsedCommand && executionMode === "mock_arena") {
     if (parsedCommand.status === "ambiguous" || parsedCommand.status === "unrecognized") {
-      displayStatus = parsedCommand.status === "ambiguous" ? "AMBIGUOUS (BLOCKED)" : "UNRECOGNIZED";
-      badgeClass = "is-invalid";
+      displayStatus = parsedCommand.status === "ambiguous" ? "NEEDS CONFIRMATION" : "UNRECOGNIZED";
+      badgeClass = parsedCommand.status === "ambiguous" ? "is-warn" : "is-invalid";
     } else if (parsedCommand.confirmation_required) {
       displayStatus = "NEEDS CONFIRMATION";
       badgeClass = "is-warn";
@@ -66,11 +68,22 @@ export function CommandValidationPanel({
   }
 
   const primaryAction = parsedCommand?.actions[0];
+  const suggestedText =
+    parsedCommand?.suggested_interpretation ?? parsedCommand?.proposed_transcript ?? null;
+
+  const hasCompleteDeployment =
+    primaryAction !== undefined &&
+    primaryAction.action !== "unknown" &&
+    (primaryAction.action === "save_elixir" ||
+      (primaryAction.card !== null &&
+        primaryAction.target_type !== "unknown" &&
+        primaryAction.target_side !== "unknown"));
+
   const canConfirmMockExecute =
     executionMode === "mock_arena" &&
     parsedCommand !== null &&
-    parsedCommand.status !== "ambiguous" &&
     parsedCommand.status !== "unrecognized" &&
+    hasCompleteDeployment &&
     !executionOutcome?.executed &&
     (parsedCommand.confirmation_required || evaluation.isValid);
 
@@ -78,19 +91,19 @@ export function CommandValidationPanel({
     <section className="vx-command-section" aria-labelledby="vx-validation-heading">
       <div className="vx-section-header">
         <h2 id="vx-validation-heading" className="vx-section-title">
-          Parsed Command
+          Interpretation &amp; Execution
         </h2>
         <span className={`vx-validation-badge ${badgeClass}`} role="status" aria-live="polite">
           {displayStatus}
         </span>
       </div>
 
-      {parsedCommand && (parsedCommand.proposed_transcript || canConfirmMockExecute) && (
+      {parsedCommand && (suggestedText || canConfirmMockExecute) && (
         <div className="vx-correction-box">
-          {parsedCommand.proposed_transcript && (
+          {suggestedText && (
             <div className="vx-correction-copy">
-              <span className="vx-field-label">Proposed Correction</span>
-              <p className="vx-val-value">&ldquo;{parsedCommand.proposed_transcript}&rdquo;</p>
+              <span className="vx-field-label">Suggested Interpretation</span>
+              <p className="vx-val-value">&ldquo;{suggestedText}&rdquo;</p>
               {parsedCommand.corrections.map((c, i) => (
                 <p key={i} className="vx-val-reason">
                   {c.original_phrase} → {c.proposed_phrase} ({c.reason})
@@ -114,6 +127,13 @@ export function CommandValidationPanel({
           {correctionConfirmed && executionOutcome?.executed && (
             <span className="vx-confirmed-pill">Executed</span>
           )}
+        </div>
+      )}
+
+      {confirmedCommand && (
+        <div className="vx-confirmed-command-box" aria-label="Confirmed command">
+          <span className="vx-field-label">Confirmed Command</span>
+          <p className="vx-val-value">&ldquo;{confirmedCommand}&rdquo;</p>
         </div>
       )}
 

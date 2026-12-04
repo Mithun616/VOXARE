@@ -46,10 +46,10 @@ export function WaveformVisualizer({
           {captureState === "listening"
             ? `Recording live audio • ${recordingSeconds.toFixed(1)}s`
             : captureState === "processing"
-              ? "Transcoding WAV & transcribing..."
+              ? "Processing speech..."
               : captureState === "error"
-                ? "Capture error — check microphone"
-                : "Ready — 16 kHz mono WAV"}
+                ? "Microphone capture error — see details below"
+                : "Ready for voice command"}
         </span>
       </div>
     </div>

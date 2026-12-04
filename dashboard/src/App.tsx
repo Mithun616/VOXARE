@@ -21,6 +21,7 @@ import type {
   ExecutionMode,
   ExecutionOutcome,
   HealthResponse,
+  HumanEvalLocaleRun,
   MockArenaState,
   ParserErrorInfo,
   SpeechEnginesResponse,
@@ -30,8 +31,17 @@ import type {
   VoiceCaptureState,
   WorkspaceView,
 } from "./types/dashboard";
-import { MicrophoneSession, mapMicrophoneError } from "./utils/audioRecorder";
-import { WebSpeechSession, isWebSpeechSupported } from "./utils/webSpeechRecognizer";
+import {
+  type AudioInputDeviceOption,
+  MicrophoneSession,
+  listMicrophoneDevices,
+  mapMicrophoneError,
+} from "./utils/audioRecorder";
+import {
+  WebSpeechSession,
+  isContextualBiasingSupported,
+  isWebSpeechSupported,
+} from "./utils/webSpeechRecognizer";
 
 function currentTimeString(): string {
   return new Date().toLocaleTimeString("en-GB", { hour12: false });
@@ -64,10 +74,15 @@ export function App() {
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>(SAMPLE_SCENARIOS[0].id);
   const [showRegionOverlays, setShowRegionOverlays] = useState<boolean>(true);
   const webSpeechSupported = useMemo(() => isWebSpeechSupported(), []);
+  const biasingSupported = useMemo(() => isContextualBiasingSupported(), []);
+  const [biasingApplied, setBiasingApplied] = useState<boolean | null>(null);
   const [engineChoice, setEngineChoice] = useState<TranscribeEngineChoice>(() =>
     webSpeechSupported ? "web-speech" : "auto"
   );
   const [speechLocale, setSpeechLocale] = useState<SpeechLocaleChoice>("en-IN");
+
+  const [availableMics, setAvailableMics] = useState<AudioInputDeviceOption[]>([]);
+  const [selectedMicId, setSelectedMicId] = useState<string>("");
 
   const [captureState, setCaptureState] = useState<VoiceCaptureState>("idle");
   const [waveformLevels, setWaveformLevels] = useState<number[]>([]);
@@ -76,14 +91,19 @@ export function App() {
   const [activeEngineName, setActiveEngineName] = useState<string | null>(null);
   const [interimText, setInterimText] = useState<string>("");
   const [recognizedText, setRecognizedText] = useState<string>("");
+  const [alternatives, setAlternatives] = useState<string[]>([]);
   const [asrConfidence, setAsrConfidence] = useState<number | null>(null);
   const [micSignalDbfs, setMicSignalDbfs] = useState<number | null>(null);
+  const [micPeakDbfs, setMicPeakDbfs] = useState<number | null>(null);
+  const [micClippedSamples, setMicClippedSamples] = useState<number | null>(null);
   const [parsedCommand, setParsedCommand] = useState<CommandParseResponse | null>(null);
+  const [confirmedCommand, setConfirmedCommand] = useState<string | null>(null);
   const [correctionConfirmed, setCorrectionConfirmed] = useState<boolean>(false);
 
   const [expectedTranscript, setExpectedTranscript] = useState<string>("");
   const [saveSampleLocally, setSaveSampleLocally] = useState<boolean>(false);
   const [benchmarkResult, setBenchmarkResult] = useState<BenchmarkResponse | null>(null);
+  const [humanEvalRuns, setHumanEvalRuns] = useState<HumanEvalLocaleRun[]>([]);
 
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [parserError, setParserError] = useState<ParserErrorInfo | null>(null);
@@ -134,6 +154,11 @@ export function App() {
     },
     []
   );
+
+  const refreshMicDevices = useCallback(async () => {
+    const mics = await listMicrophoneDevices();
+    setAvailableMics(mics);
+  }, []);
 
   const checkBackendHealth = useCallback(
     async (logResult = false) => {
@@ -197,6 +222,7 @@ export function App() {
 
   useEffect(() => {
     void checkBackendHealth(false);
+    void refreshMicDevices();
     const interval = window.setInterval(() => {
       void checkBackendHealth(false);
     }, 15000);
@@ -213,7 +239,7 @@ export function App() {
         webSpeechRef.current.abort();
       }
     };
-  }, [checkBackendHealth]);
+  }, [checkBackendHealth, refreshMicDevices]);
 
   useEffect(() => {
     if (captureState !== "listening") {
@@ -318,6 +344,7 @@ export function App() {
       setExecutionOutcome(null);
       setPipelineError(null);
       setParserError(null);
+      setConfirmedCommand(null);
 
       const boundedTranscript = transcript.trim().slice(0, 500);
 
@@ -346,7 +373,6 @@ export function App() {
             serverDetail = `[${errJson.error_code}] ${serverDetail}`;
           }
         } catch {
-          // Vite proxy may return empty/HTML body on HTTP 500 when backend is unreachable
           if (res.status === 500) {
             serverDetail = "Backend unavailable or returned an empty HTTP 500 response.";
           }
@@ -377,11 +403,13 @@ export function App() {
       setParsedCommand(null);
       setExecutionOutcome(null);
       setCorrectionConfirmed(false);
+      setConfirmedCommand(null);
       setParserError({
         friendly: "Couldn't understand this command. Please try again.",
         technical,
       });
-      setCaptureState("error");
+      // Keep captureState "idle" because microphone/speech capture succeeded cleanly.
+      setCaptureState("idle");
       appendEvent("validation", `Parser error (transcript kept): ${technical}`);
     },
     [appendEvent]
@@ -404,6 +432,7 @@ export function App() {
       const resetState = (await res.json()) as MockArenaState;
       setArenaState(resetState);
       setExecutionOutcome(null);
+      setConfirmedCommand(null);
       appendEvent("system", "Reset VOXARE Mock Arena to initial 8.0 Elixir hand.");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to reset Mock Arena.";
@@ -416,6 +445,7 @@ export function App() {
     setExecutionMode(nextMode);
     setExecutionOutcome(null);
     setPipelineError(null);
+    setConfirmedCommand(null);
     setAnimatingActionId(null);
     appendEvent(
       "system",
@@ -425,62 +455,116 @@ export function App() {
     );
   };
 
+  const startWebSpeechCapture = (
+    lockedLocale: SpeechLocaleChoice,
+    recordHumanEval = false
+  ) => {
+    const ws = new WebSpeechSession();
+    webSpeechRef.current = ws;
+    setCaptureState("listening");
+    appendEvent("voice", `Web Speech API started (${lockedLocale}, online)...`);
+
+    ws.start({
+      lang: lockedLocale,
+      onInterim: (text) => setInterimText(text),
+      onComplete: async (outcome) => {
+        webSpeechRef.current = null;
+        setInterimText("");
+        setActiveEngineName(outcome.engine);
+        setTranscriptionDurationMs(outcome.durationMs);
+        setAudioDurationSeconds(Number((outcome.durationMs / 1000).toFixed(2)));
+        setAsrConfidence(outcome.confidence);
+        setAlternatives(outcome.alternatives);
+        setBiasingApplied(outcome.biasingApplied);
+
+        if (recordHumanEval) {
+          setHumanEvalRuns((prev) => [
+            {
+              id: `eval-${Date.now()}-${Math.random().toString(16).slice(2, 5)}`,
+              recordedAtUtc: new Date().toISOString(),
+              localeOrEngine: `web-speech (${lockedLocale})`,
+              expectedTranscript: expectedTranscript.trim(),
+              rawTranscript: outcome.transcript,
+              alternatives: outcome.alternatives,
+              latencyMs: outcome.durationMs,
+              confidence: outcome.confidence,
+              biasingApplied: outcome.biasingApplied,
+              failed: !outcome.transcript,
+              error: outcome.transcript ? outcome.warning : "Empty transcript",
+            },
+            ...prev,
+          ]);
+        }
+
+        if (!outcome.transcript) {
+          setRecognizedText("");
+          setAlternatives([]);
+          setParsedCommand(null);
+          setExecutionOutcome(null);
+          setConfirmedCommand(null);
+          setCaptureState("idle");
+          setVoiceError("No speech recognized by Web Speech API.");
+          appendEvent("voice", "Web Speech API returned empty transcript.");
+          return;
+        }
+
+        setRecognizedText(outcome.transcript);
+        if (outcome.warning) {
+          appendEvent("voice", outcome.warning);
+        }
+        setCaptureState("processing");
+        appendEvent("voice", `Web Speech API (${outcome.durationMs} ms): "${outcome.transcript}"`);
+        try {
+          const parsed = await parseTranscriptWithBackend(outcome.transcript, outcome.confidence);
+          appendEvent("validation", `Parser status: ${parsed.status} (${parsed.actions.length} action).`);
+          setCaptureState("idle");
+        } catch (err) {
+          handleParserFailure(err);
+        }
+      },
+      onError: (code, message, fallbackFlag) => {
+        webSpeechRef.current = null;
+        setInterimText("");
+        setCaptureState("error");
+        setVoiceError(message);
+        setCanFallbackOffline(fallbackFlag);
+        if (recordHumanEval) {
+          setHumanEvalRuns((prev) => [
+            {
+              id: `eval-${Date.now()}-${Math.random().toString(16).slice(2, 5)}`,
+              recordedAtUtc: new Date().toISOString(),
+              localeOrEngine: `web-speech (${lockedLocale})`,
+              expectedTranscript: expectedTranscript.trim(),
+              rawTranscript: "",
+              alternatives: [],
+              latencyMs: 0,
+              confidence: null,
+              biasingApplied: false,
+              failed: true,
+              error: `${code}: ${message}`,
+            },
+            ...prev,
+          ]);
+        }
+        appendEvent("voice", `Web Speech error (${code}): ${message}`);
+      },
+    });
+  };
+
   const handleStartRecording = async () => {
     if (captureState === "listening" || captureState === "processing") return;
     setVoiceError(null);
     setParserError(null);
     setCanFallbackOffline(false);
     setInterimText("");
+    setAlternatives([]);
     setMicSignalDbfs(null);
+    setMicPeakDbfs(null);
+    setMicClippedSamples(null);
     setWaveformLevels([]);
 
     if (voiceMode === "transcribe" && engineChoice === "web-speech") {
-      const ws = new WebSpeechSession();
-      webSpeechRef.current = ws;
-      setCaptureState("listening");
-      appendEvent("voice", `Web Speech API started (${speechLocale}, online)...`);
-
-      ws.start({
-        lang: speechLocale,
-        onInterim: (text) => setInterimText(text),
-        onComplete: async (outcome) => {
-          webSpeechRef.current = null;
-          setInterimText("");
-          setActiveEngineName(outcome.engine);
-          setTranscriptionDurationMs(outcome.durationMs);
-          setAudioDurationSeconds(Number((outcome.durationMs / 1000).toFixed(2)));
-          setAsrConfidence(outcome.confidence);
-
-          if (!outcome.transcript) {
-            setRecognizedText("");
-            setParsedCommand(null);
-            setExecutionOutcome(null);
-            setCaptureState("idle");
-            setVoiceError("No speech recognized by Web Speech API.");
-            appendEvent("voice", "Web Speech API returned empty transcript.");
-            return;
-          }
-
-          setRecognizedText(outcome.transcript);
-          setCaptureState("processing");
-          appendEvent("voice", `Web Speech API (${outcome.durationMs} ms): "${outcome.transcript}"`);
-          try {
-            const parsed = await parseTranscriptWithBackend(outcome.transcript, outcome.confidence);
-            appendEvent("validation", `Parser status: ${parsed.status} (${parsed.actions.length} action).`);
-            setCaptureState("idle");
-          } catch (err) {
-            handleParserFailure(err);
-          }
-        },
-        onError: (_code, message, fallbackFlag) => {
-          webSpeechRef.current = null;
-          setInterimText("");
-          setCaptureState("error");
-          setVoiceError(message);
-          setCanFallbackOffline(fallbackFlag);
-          appendEvent("voice", `Web Speech error: ${message}`);
-        },
-      });
+      startWebSpeechCapture(speechLocale, false);
       return;
     }
 
@@ -488,8 +572,9 @@ export function App() {
     micSessionRef.current = session;
 
     try {
-      await session.start((levels) => setWaveformLevels(levels));
+      await session.start((levels) => setWaveformLevels(levels), selectedMicId || undefined);
       setCaptureState("listening");
+      void refreshMicDevices();
       appendEvent("voice", `Microphone recording started (${voiceMode} / ${engineChoice})...`);
     } catch (err) {
       micSessionRef.current = null;
@@ -498,6 +583,16 @@ export function App() {
       setVoiceError(friendly);
       appendEvent("voice", `Microphone error: ${friendly}`);
     }
+  };
+
+  const handleRunWebSpeechLocaleEval = (locale: SpeechLocaleChoice) => {
+    if (captureState === "listening" || captureState === "processing") return;
+    setVoiceError(null);
+    setParserError(null);
+    setCanFallbackOffline(false);
+    setInterimText("");
+    setAlternatives([]);
+    startWebSpeechCapture(locale, true);
   };
 
   const handleStopRecording = async () => {
@@ -519,10 +614,16 @@ export function App() {
     setCanFallbackOffline(false);
 
     try {
-      const { blob, durationSeconds, rmsDbfs } = await session.stop();
+      const { blob, durationSeconds, rmsDbfs, peakDbfs, clippedSamples, deviceLabel } =
+        await session.stop();
       setAudioDurationSeconds(durationSeconds);
       setMicSignalDbfs(rmsDbfs);
+      setMicPeakDbfs(peakDbfs);
+      setMicClippedSamples(clippedSamples);
       setWaveformLevels([]);
+      if (deviceLabel) {
+        appendEvent("voice", `Captured ${durationSeconds.toFixed(2)}s clip on "${deviceLabel}".`);
+      }
 
       const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
       const formData = new FormData();
@@ -557,6 +658,8 @@ export function App() {
         const conf = rawConf !== null && rawConf !== undefined && Number.isFinite(rawConf) ? rawConf : null;
         setActiveEngineName(primaryHit?.engine ?? null);
         setRecognizedText(rawText);
+        setAlternatives([]);
+        setBiasingApplied(null);
         setAsrConfidence(conf);
         setTranscriptionDurationMs(primaryHit?.latency_ms ?? null);
 
@@ -572,6 +675,7 @@ export function App() {
         } else {
           setParsedCommand(null);
           setExecutionOutcome(null);
+          setConfirmedCommand(null);
         }
         setCaptureState("idle");
         return;
@@ -600,6 +704,8 @@ export function App() {
       setActiveEngineName(payload.engine || null);
       setTranscriptionDurationMs(payload.duration_ms);
       setAsrConfidence(payload.confidence ?? null);
+      setAlternatives([]);
+      setBiasingApplied(null);
 
       if (!response.ok) {
         setCaptureState("error");
@@ -612,6 +718,7 @@ export function App() {
         setRecognizedText("");
         setParsedCommand(null);
         setExecutionOutcome(null);
+        setConfirmedCommand(null);
         setCaptureState("idle");
         setVoiceError(payload.message);
         appendEvent("voice", `No speech detected (${durationSeconds.toFixed(2)}s clip).`);
@@ -659,7 +766,13 @@ export function App() {
 
   const handleConfirmCorrection = () => {
     setCorrectionConfirmed(true);
-    appendEvent("validation", "User confirmed proposed transcript interpretation.");
+    const chosen =
+      parsedCommand?.suggested_interpretation ??
+      parsedCommand?.proposed_transcript ??
+      parsedCommand?.original_transcript ??
+      null;
+    setConfirmedCommand(chosen);
+    appendEvent("validation", `User confirmed command: "${chosen ?? ""}".`);
     if (parsedCommand?.original_transcript) {
       void executeThroughPipeline(
         parsedCommand.original_transcript,
@@ -725,16 +838,23 @@ export function App() {
                   engineChoice={engineChoice}
                   speechLocale={speechLocale}
                   webSpeechSupported={webSpeechSupported}
+                  biasingSupported={biasingSupported}
+                  biasingApplied={biasingApplied}
+                  availableMics={availableMics}
+                  selectedMicId={selectedMicId}
                   captureState={captureState}
                   waveformLevels={waveformLevels}
                   recordingSeconds={recordingSeconds}
                   activeEngineName={activeEngineName}
                   interimText={interimText}
                   recognizedText={recognizedText}
+                  alternatives={alternatives}
                   errorMessage={voiceError}
                   parserError={parserError}
                   canFallbackOffline={canFallbackOffline}
                   micSignalDbfs={micSignalDbfs}
+                  micPeakDbfs={micPeakDbfs}
+                  micClippedSamples={micClippedSamples}
                   transcriptionDurationMs={transcriptionDurationMs}
                   audioDurationSeconds={audioDurationSeconds}
                   asrConfidence={asrConfidence}
@@ -742,6 +862,8 @@ export function App() {
                   enginesInfo={enginesInfo}
                   onEngineChoiceChange={setEngineChoice}
                   onSpeechLocaleChange={setSpeechLocale}
+                  onSelectedMicChange={setSelectedMicId}
+                  onRefreshMics={() => void refreshMicDevices()}
                   onFallbackToOffline={handleFallbackToOffline}
                   onStartRecording={() => void handleStartRecording()}
                   onStopRecording={() => void handleStopRecording()}
@@ -749,6 +871,7 @@ export function App() {
 
                 <CommandValidationPanel
                   parsedCommand={parsedCommand}
+                  confirmedCommand={confirmedCommand}
                   evaluation={validation}
                   executionMode={executionMode}
                   executionOutcome={executionOutcome}
@@ -771,6 +894,9 @@ export function App() {
               expectedTranscript={expectedTranscript}
               saveSampleLocally={saveSampleLocally}
               benchmarkResult={benchmarkResult}
+              humanEvalRuns={humanEvalRuns}
+              webSpeechSupported={webSpeechSupported}
+              interimText={interimText}
               parsedCommand={parsedCommand}
               recognizedText={recognizedText}
               errorMessage={voiceError}
@@ -781,6 +907,8 @@ export function App() {
               onSaveSampleChange={setSaveSampleLocally}
               onStartRecording={() => void handleStartRecording()}
               onStopRecording={() => void handleStopRecording()}
+              onRunWebSpeechLocaleEval={handleRunWebSpeechLocaleEval}
+              onClearHumanEvalRuns={() => setHumanEvalRuns([])}
             />
           </main>
         )}

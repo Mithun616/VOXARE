@@ -136,3 +136,20 @@ def test_parse_command_api_endpoint() -> None:
     assert data["actions"][0]["card"] == "Fireball"
     assert data["actions"][0]["target_type"] == "bridge"
     assert data["actions"][0]["target_side"] == "right"
+
+
+def test_raw_transcript_and_suggested_interpretation_stay_separate() -> None:
+    """Noisy utterance with clear card surfaces suggested_interpretation without mutating raw or auto-executing."""
+    res = parse_gaming_command("Modi Fireball")
+    assert res.original_transcript == "Modi Fireball"
+    assert res.suggested_interpretation == "Play Fireball"
+    assert res.status == ParsingStatus.AMBIGUOUS
+    assert res.confirmation_required is True
+    assert res.executable is False
+
+    # Missing card must NOT fabricate a suggested interpretation
+    res_no_card = parse_gaming_command("Something on the left lane")
+    assert res_no_card.original_transcript == "Something on the left lane"
+    assert res_no_card.suggested_interpretation is None
+    assert res_no_card.confirmation_required is True
+    assert res_no_card.executable is False

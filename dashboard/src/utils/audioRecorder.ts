@@ -7,13 +7,41 @@
 const TARGET_SAMPLE_RATE = 16000;
 const TRAILING_FLUSH_MS = 120;
 
+export interface AudioInputDeviceOption {
+  deviceId: string;
+  label: string;
+}
+
 export interface RecordedAudioResult {
   blob: Blob;
   durationSeconds: number;
   rmsDbfs: number;
   peakDbfs: number;
+  clippedSamples: number;
+  deviceLabel: string | null;
   inputSampleRate: number;
   resampler: "offline-audio-context" | "linear-fallback";
+}
+
+export async function listMicrophoneDevices(): Promise<AudioInputDeviceOption[]> {
+  if (
+    typeof navigator === "undefined" ||
+    !navigator.mediaDevices ||
+    typeof navigator.mediaDevices.enumerateDevices !== "function"
+  ) {
+    return [];
+  }
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    return devices
+      .filter((dev) => dev.kind === "audioinput")
+      .map((dev, index) => ({
+        deviceId: dev.deviceId,
+        label: dev.label?.trim() || `Microphone ${index + 1}`,
+      }));
+  } catch {
+    return [];
+  }
 }
 
 export class MicrophoneSession {
@@ -24,10 +52,11 @@ export class MicrophoneSession {
   private silentGainNode: GainNode | null = null;
   private chunks: Float32Array[] = [];
   private inputSampleRate = 48000;
+  private deviceLabel: string | null = null;
   private active = false;
   private lastLevelEmitMs = 0;
 
-  async start(onLevel?: (levels: number[]) => void): Promise<void> {
+  async start(onLevel?: (levels: number[]) => void, deviceId?: string): Promise<void> {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       throw new Error(
         "Microphone access is not supported in this browser or context (use localhost or HTTPS)."
@@ -36,14 +65,23 @@ export class MicrophoneSession {
 
     this.chunks = [];
     this.lastLevelEmitMs = 0;
+    this.deviceLabel = null;
+
+    const audioConstraints: MediaTrackConstraints = {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    };
+    if (deviceId) {
+      audioConstraints.deviceId = { exact: deviceId };
+    }
+
     this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
+      audio: audioConstraints,
     });
+    const firstTrack = this.stream.getAudioTracks()[0];
+    this.deviceLabel = firstTrack?.label?.trim() || null;
 
     const AudioCtx =
       window.AudioContext ||
@@ -97,7 +135,7 @@ export class MicrophoneSession {
     }
 
     const durationSeconds = merged.length / this.inputSampleRate;
-    const { rmsDbfs, peakDbfs } = measureSignalLevels(merged);
+    const { rmsDbfs, peakDbfs, clippedSamples } = measureSignalLevels(merged);
     const { samples: resampled, method } = await resampleTo16kHz(merged, this.inputSampleRate);
     const wavBuffer = encodePcm16Wav(resampled, TARGET_SAMPLE_RATE);
 
@@ -106,6 +144,8 @@ export class MicrophoneSession {
       durationSeconds: Number(durationSeconds.toFixed(2)),
       rmsDbfs,
       peakDbfs,
+      clippedSamples,
+      deviceLabel: this.deviceLabel,
       inputSampleRate: this.inputSampleRate,
       resampler: method,
     };
@@ -150,10 +190,16 @@ export function mapMicrophoneError(err: unknown): string {
       return "Microphone permission denied. Allow microphone access in your browser settings and try again.";
     }
     if (err.name === "NotFoundError" || err.name === "DevicesNotFoundError") {
-      return "No microphone device was found. Connect a microphone and try again.";
+      return "No microphone device found. Connect a microphone and try again.";
     }
     if (err.name === "NotReadableError" || err.name === "TrackStartError") {
-      return "Microphone is busy or could not be opened by the browser.";
+      return "Microphone is busy in another app or could not be opened.";
+    }
+    if (err.name === "OverconstrainedError") {
+      return "Selected microphone device is unavailable. Choose Default or another input device.";
+    }
+    if (err.name === "SecurityError") {
+      return "Microphone access requires localhost or HTTPS.";
     }
   }
   if (err instanceof Error && err.message) {
@@ -176,19 +222,26 @@ function mergeFloat32Chunks(chunks: Float32Array[]): Float32Array {
   return merged;
 }
 
-function measureSignalLevels(samples: Float32Array): { rmsDbfs: number; peakDbfs: number } {
+function measureSignalLevels(samples: Float32Array): {
+  rmsDbfs: number;
+  peakDbfs: number;
+  clippedSamples: number;
+} {
   let sumSq = 0;
   let peak = 0;
+  let clippedSamples = 0;
   for (let i = 0; i < samples.length; i += 1) {
     const val = samples[i];
     sumSq += val * val;
     const abs = Math.abs(val);
     if (abs > peak) peak = abs;
+    if (abs >= 0.99) clippedSamples += 1;
   }
   const rms = Math.sqrt(sumSq / Math.max(1, samples.length));
   return {
     rmsDbfs: Number((20 * Math.log10(Math.max(rms, 1e-5))).toFixed(1)),
     peakDbfs: Number((20 * Math.log10(Math.max(peak, 1e-5))).toFixed(1)),
+    clippedSamples,
   };
 }
 

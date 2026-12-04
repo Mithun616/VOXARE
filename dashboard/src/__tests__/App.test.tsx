@@ -150,6 +150,8 @@ describe("VOXARE Companion Dashboard", () => {
       durationSeconds: 1.5,
       rmsDbfs: -20.0,
       peakDbfs: -6.0,
+      clippedSamples: 0,
+      deviceLabel: "Test Mic",
       inputSampleRate: 48000,
       resampler: "offline-audio-context",
     });
@@ -311,6 +313,8 @@ describe("VOXARE Companion Dashboard", () => {
       durationSeconds: 1.2,
       rmsDbfs: -22.0,
       peakDbfs: -8.0,
+      clippedSamples: 0,
+      deviceLabel: "Test Mic",
       inputSampleRate: 48000,
       resampler: "offline-audio-context",
     });
@@ -700,6 +704,8 @@ describe("VOXARE Companion Dashboard", () => {
       durationSeconds: 1.8,
       rmsDbfs: -24.0,
       peakDbfs: -9.0,
+      clippedSamples: 0,
+      deviceLabel: "Test Mic",
       inputSampleRate: 48000,
       resampler: "offline-audio-context",
     });
@@ -851,6 +857,8 @@ describe("VOXARE Companion Dashboard", () => {
       durationSeconds: 1.3,
       rmsDbfs: -21.0,
       peakDbfs: -7.0,
+      clippedSamples: 0,
+      deviceLabel: "Test Mic",
       inputSampleRate: 48000,
       resampler: "offline-audio-context",
     });
@@ -902,10 +910,12 @@ describe("VOXARE Companion Dashboard", () => {
     await waitFor(() => {
       expect(screen.getByText(/Couldn't understand this command\. Please try again\./i)).toBeInTheDocument();
     });
-    // Recognized transcript remains visibly displayed
+    // Recognized transcript remains visibly displayed and captureState stays idle (no bogus capture error)
     expect(screen.getByText(/"Deploy Knight at left bridge"/i)).toBeInTheDocument();
-    // Technical details available cleanly for debugging
-    expect(screen.getByText(/Command parser failed \(HTTP 500\): \[command_parser_failed\] Simulated backend failure/i)).toBeInTheDocument();
+    expect(screen.getByText(/Ready for voice command/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Command parser failed \(HTTP 500\): \[command_parser_failed\] Simulated backend failure/i)
+    ).toBeInTheDocument();
 
     // Activity log is collapsed by default and toggles cleanly
     const activityToggle = screen.getByRole("button", { name: /Activity Log/i });
@@ -913,5 +923,84 @@ describe("VOXARE Companion Dashboard", () => {
     fireEvent.click(activityToggle);
     expect(activityToggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("list", { name: /Recent activity events/i })).toBeInTheDocument();
+  });
+
+  it("keeps raw transcript, suggested interpretation, and confirmed command separate on partial commands", async () => {
+    vi.spyOn(audioRecorder.MicrophoneSession.prototype, "start").mockResolvedValue(undefined);
+    vi.spyOn(audioRecorder.MicrophoneSession.prototype, "stop").mockResolvedValue({
+      blob: new Blob([new Uint8Array(64)], { type: "audio/wav" }),
+      durationSeconds: 1.1,
+      rmsDbfs: -23.0,
+      peakDbfs: -8.0,
+      clippedSamples: 0,
+      deviceLabel: "Test Mic",
+      inputSampleRate: 48000,
+      resampler: "offline-audio-context",
+    });
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/health") || url.endsWith("/api/speech/engines") || url.endsWith("/api/arena/state")) {
+        return createMockFetch({ arenaElixir: 8 })(input);
+      }
+      if (url.endsWith("/api/speech/transcribe")) {
+        return new Response(
+          JSON.stringify({
+            status: "success",
+            text: "Modi Fireball",
+            engine: "vosk",
+            confidence: 0.78,
+            duration_ms: 210,
+            audio_duration_seconds: 1.1,
+            message: "ok",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/commands/parse")) {
+        return new Response(
+          JSON.stringify({
+            original_transcript: "Modi Fireball",
+            proposed_transcript: null,
+            suggested_interpretation: "Play Fireball",
+            actions: [
+              {
+                action: "deploy",
+                card: "Fireball",
+                target_type: "unknown",
+                target_side: "unknown",
+                target_phrase: null,
+                confidence: 0.55,
+                notes: "Card recognized, target missing.",
+              },
+            ],
+            corrections: [],
+            asr_confidence: 0.78,
+            confirmation_required: true,
+            executable: false,
+            status: "ambiguous",
+            message: "Suggested 'Play Fireball', but card/location details are incomplete; please confirm or repeat with a lane or bridge.",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByText("8/10")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /Start microphone recording/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Stop recording/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/"Modi Fireball"/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Suggested Interpretation/i)).toBeInTheDocument();
+    expect(screen.getByText(/“Play Fireball”/i)).toBeInTheDocument();
+    // Missing lane/bridge must NOT enable autonomous or unconfirmed Mock Arena execution
+    expect(screen.queryByRole("button", { name: /Confirm & Execute/i })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Confirmed command/i)).not.toBeInTheDocument();
   });
 });

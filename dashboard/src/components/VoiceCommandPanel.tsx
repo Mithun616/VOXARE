@@ -6,22 +6,30 @@ import type {
   TranscribeEngineChoice,
   VoiceCaptureState,
 } from "../types/dashboard";
+import type { AudioInputDeviceOption } from "../utils/audioRecorder";
 import { WaveformVisualizer } from "./WaveformVisualizer";
 
 interface VoiceCommandPanelProps {
   engineChoice: TranscribeEngineChoice;
   speechLocale: SpeechLocaleChoice;
   webSpeechSupported: boolean;
+  biasingSupported: boolean;
+  biasingApplied: boolean | null;
+  availableMics: AudioInputDeviceOption[];
+  selectedMicId: string;
   captureState: VoiceCaptureState;
   waveformLevels: number[];
   recordingSeconds: number;
   activeEngineName: string | null;
   interimText: string;
   recognizedText: string;
+  alternatives: string[];
   errorMessage: string | null;
   parserError: ParserErrorInfo | null;
   canFallbackOffline: boolean;
   micSignalDbfs: number | null;
+  micPeakDbfs: number | null;
+  micClippedSamples: number | null;
   transcriptionDurationMs: number | null;
   audioDurationSeconds: number | null;
   asrConfidence: number | null;
@@ -29,6 +37,8 @@ interface VoiceCommandPanelProps {
   enginesInfo: SpeechEnginesResponse | null;
   onEngineChoiceChange: (engine: TranscribeEngineChoice) => void;
   onSpeechLocaleChange: (locale: SpeechLocaleChoice) => void;
+  onSelectedMicChange: (deviceId: string) => void;
+  onRefreshMics: () => void;
   onFallbackToOffline: () => void;
   onStartRecording: () => void;
   onStopRecording: () => void;
@@ -38,16 +48,23 @@ export function VoiceCommandPanel({
   engineChoice,
   speechLocale,
   webSpeechSupported,
+  biasingSupported,
+  biasingApplied,
+  availableMics,
+  selectedMicId,
   captureState,
   waveformLevels,
   recordingSeconds,
   activeEngineName,
   interimText,
   recognizedText,
+  alternatives,
   errorMessage,
   parserError,
   canFallbackOffline,
   micSignalDbfs,
+  micPeakDbfs,
+  micClippedSamples,
   transcriptionDurationMs,
   audioDurationSeconds,
   asrConfidence,
@@ -55,6 +72,8 @@ export function VoiceCommandPanel({
   enginesInfo,
   onEngineChoiceChange,
   onSpeechLocaleChange,
+  onSelectedMicChange,
+  onRefreshMics,
   onFallbackToOffline,
   onStartRecording,
   onStopRecording,
@@ -150,7 +169,7 @@ export function VoiceCommandPanel({
       </div>
 
       <div className="vx-transcript-box" aria-live="polite">
-        <span className="vx-field-label">Recognized Command</span>
+        <span className="vx-field-label">Raw Recognized Transcript</span>
         <p className={`vx-transcript-text ${!recognizedText && !interimText ? "is-placeholder" : ""}`}>
           {transcriptDisplay}
         </p>
@@ -183,7 +202,13 @@ export function VoiceCommandPanel({
 
       {micSignalDbfs !== null && micSignalDbfs < -40 && (
         <div className="vx-info-banner" role="status">
-          Low microphone input detected ({micSignalDbfs.toFixed(1)} dBFS); speak closer or check input gain.
+          Low microphone input detected ({micSignalDbfs.toFixed(1)} dBFS RMS); speak closer or raise input gain.
+        </div>
+      )}
+
+      {micClippedSamples !== null && micClippedSamples > 0 && (
+        <div className="vx-info-banner" role="status">
+          Audio clipping detected ({micClippedSamples} clipped samples{micPeakDbfs !== null ? `, peak ${micPeakDbfs.toFixed(1)} dBFS` : ""}); lower mic gain slightly.
         </div>
       )}
 
@@ -233,6 +258,39 @@ export function VoiceCommandPanel({
             </div>
           </div>
 
+          <div className="vx-engine-picker">
+            <label className="vx-field-label" htmlFor="vx-mic-device-select">
+              Microphone Device
+            </label>
+            <div className="vx-engine-select-row">
+              <select
+                id="vx-mic-device-select"
+                className="vx-select vx-select-full"
+                aria-label="Microphone input device"
+                value={selectedMicId}
+                onChange={(e) => onSelectedMicChange(e.target.value)}
+                disabled={isListening || isProcessing}
+              >
+                <option value="">System Default Microphone</option>
+                {availableMics.map((mic) => (
+                  <option key={mic.deviceId} value={mic.deviceId}>
+                    {mic.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="vx-icon-btn"
+                onClick={onRefreshMics}
+                disabled={isListening || isProcessing}
+                title="Refresh microphone devices"
+                aria-label="Refresh microphone devices"
+              >
+                ↻
+              </button>
+            </div>
+          </div>
+
           <div className="vx-live-metrics" aria-label="Actual live speech telemetry">
             <div className="vx-metric-cell">
               <span className="vx-field-label">Engine</span>
@@ -256,7 +314,24 @@ export function VoiceCommandPanel({
                   : "Not measured"}
               </strong>
             </div>
+            <div className="vx-metric-cell">
+              <span className="vx-field-label">Biasing</span>
+              <strong>
+                {biasingApplied === true
+                  ? "Phrases Active"
+                  : biasingSupported
+                    ? "Supported"
+                    : "Browser Unsupported"}
+              </strong>
+            </div>
           </div>
+
+          {alternatives.length > 0 && (
+            <div className="vx-alternatives-box" aria-label="Recognition alternatives">
+              <span className="vx-field-label">Other Browser Alternatives (Raw Preserved)</span>
+              <p className="vx-val-reason">{alternatives.join(" | ")}</p>
+            </div>
+          )}
 
           {backendStatus === "connected" && enginesInfo && (
             <div className="vx-engines-bar" aria-label="Detected speech engines and hardware">

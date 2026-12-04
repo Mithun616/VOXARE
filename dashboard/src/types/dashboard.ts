@@ -127,6 +127,7 @@ export interface TranscriptCorrection {
 export interface CommandParseResponse {
   original_transcript: string;
   proposed_transcript: string | null;
+  suggested_interpretation?: string | null;
   actions: ParsedAction[];
   corrections: TranscriptCorrection[];
   asr_confidence: number | null;
@@ -239,4 +240,18 @@ export interface ExecutionOutcome {
   records: ArenaActionRecord[];
   arena_state: MockArenaState | null;
   message: string;
+}
+
+export interface HumanEvalLocaleRun {
+  id: string;
+  recordedAtUtc: string;
+  localeOrEngine: string;
+  expectedTranscript: string;
+  rawTranscript: string;
+  alternatives: string[];
+  latencyMs: number;
+  confidence: number | null;
+  biasingApplied: boolean;
+  failed: boolean;
+  error: string | null;
 }

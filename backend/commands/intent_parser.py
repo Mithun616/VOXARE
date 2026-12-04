@@ -340,6 +340,25 @@ def _parse_single_clause(clause: str) -> ParsedAction:
     )
 
 
+def _build_suggested_interpretation(actions: List[ParsedAction]) -> Optional[str]:
+    """Build a concise suggested interpretation only from unambiguous parsed evidence."""
+    parts: List[str] = []
+    for action in actions:
+        if action.action == CommandActionType.SAVE_ELIXIR:
+            parts.append("Save Elixir")
+            continue
+        if action.action == CommandActionType.DEPLOY and action.card:
+            if (
+                action.target_type != TargetType.UNKNOWN
+                and action.target_side != TargetSide.UNKNOWN
+                and action.target_phrase
+            ):
+                parts.append(f"Play {action.card} at {action.target_phrase}")
+            else:
+                parts.append(f"Play {action.card}")
+    return "; ".join(parts) if parts else None
+
+
 def parse_gaming_command(
     transcript: str,
     asr_confidence: Optional[float] = None,
@@ -351,13 +370,14 @@ def parse_gaming_command(
         return CommandParseResponse(
             original_transcript="",
             proposed_transcript=None,
+            suggested_interpretation=None,
             actions=[],
             corrections=[],
             asr_confidence=asr_confidence,
             confirmation_required=True,
             executable=False,
             status=ParsingStatus.UNRECOGNIZED,
-            message="Empty transcript; no command to parse.",
+            message="Empty transcript; please repeat your command.",
         )
 
     corrected_text, corrections = apply_safe_transcript_corrections(original)
@@ -371,13 +391,14 @@ def parse_gaming_command(
         return CommandParseResponse(
             original_transcript=original,
             proposed_transcript=proposed_transcript,
+            suggested_interpretation=None,
             actions=actions,
             corrections=corrections,
             asr_confidence=asr_confidence,
             confirmation_required=True,
             executable=False,
             status=ParsingStatus.UNRECOGNIZED,
-            message="Could not identify a valid gaming command in the transcript.",
+            message="Could not identify a valid gaming command; please repeat the command.",
         )
 
     any_ambiguous = any(c.ambiguous for c in corrections) or any(
@@ -394,9 +415,14 @@ def parse_gaming_command(
     )
 
     if any_ambiguous:
+        # Only suggest an interpretation when evidence contains an unambiguous card (e.g., "Modi Fireball")
+        # and no ambiguous token rule triggered (never guess ambiguous fragments like "goblin" or "blood").
+        has_ambiguous_token = any(c.ambiguous for c in corrections)
+        suggested = None if has_ambiguous_token else _build_suggested_interpretation(actions)
         return CommandParseResponse(
             original_transcript=original,
             proposed_transcript=proposed_transcript,
+            suggested_interpretation=suggested,
             actions=actions,
             corrections=corrections,
             asr_confidence=asr_confidence,
@@ -404,8 +430,10 @@ def parse_gaming_command(
             executable=False,
             status=ParsingStatus.AMBIGUOUS,
             message=(
-                "Command has missing or ambiguous card/location details; "
-                "clarification is required before acting."
+                f"Suggested '{suggested}', but card/location details are incomplete; "
+                "please confirm or repeat with a lane or bridge."
+                if suggested
+                else "Command has missing or ambiguous card/location details; please repeat the command."
             ),
         )
 
@@ -413,6 +441,7 @@ def parse_gaming_command(
         return CommandParseResponse(
             original_transcript=original,
             proposed_transcript=proposed_transcript,
+            suggested_interpretation=proposed_transcript,
             actions=actions,
             corrections=corrections,
             asr_confidence=asr_confidence,
@@ -431,6 +460,7 @@ def parse_gaming_command(
         return CommandParseResponse(
             original_transcript=original,
             proposed_transcript=None,
+            suggested_interpretation=_build_suggested_interpretation(actions),
             actions=actions,
             corrections=[],
             asr_confidence=asr_confidence,
@@ -446,6 +476,7 @@ def parse_gaming_command(
     return CommandParseResponse(
         original_transcript=original,
         proposed_transcript=None,
+        suggested_interpretation=None,
         actions=actions,
         corrections=[],
         asr_confidence=asr_confidence,
