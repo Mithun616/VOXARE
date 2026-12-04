@@ -72,11 +72,22 @@ py -3.11 -m venv .venv
 
 *(If PowerShell blocks script execution, run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` in that terminal first, then activate `.venv` again.)*
 
-### 2. Install initial dependencies
+### 2. Install dependencies
 
 ```powershell
 python -m pip install --upgrade pip
 pip install -r requirements.txt
+```
+
+### 2b. Configure the offline Vosk speech model
+
+1. Download the lightweight English model (`vosk-model-small-en-us-0.15`, ~40 MB) from the official Vosk models page: `https://alphacephei.com/vosk/models`
+2. Extract the archive so the model files live under `models/vosk/` (for example, `models/vosk/vosk-model-small-en-us-0.15/conf`, `am`, `graph`), **or** point `VOXARE_VOSK_MODEL_DIR` to the extracted folder.
+3. Keep `models/` untracked (already excluded in `.gitignore`).
+4. Verify readiness after starting the backend:
+
+```powershell
+Invoke-RestMethod -Uri http://127.0.0.1:8000/api/speech/status
 ```
 
 ### 3. Run the FastAPI backend

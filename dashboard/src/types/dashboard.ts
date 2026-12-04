@@ -1,10 +1,37 @@
 export type BackendStatus = "checking" | "connected" | "disconnected";
 
+export type VoiceCaptureState = "idle" | "listening" | "processing" | "error";
+
+export type SpeechEngineStatus = "ready" | "model_missing" | "engine_unavailable" | "unknown";
+
 export interface HealthResponse {
   status: string;
   service: string;
   version: string;
   environment: string;
+}
+
+export interface SpeechHealthResponse {
+  engine: string;
+  status: SpeechEngineStatus;
+  model_configured: boolean;
+  model_path: string;
+  message: string;
+}
+
+export interface TranscriptionResponse {
+  status:
+    | "success"
+    | "empty_audio"
+    | "invalid_audio"
+    | "model_missing"
+    | "no_speech_detected"
+    | "transcription_failed";
+  text: string;
+  engine: string;
+  duration_ms: number;
+  audio_duration_seconds: number;
+  message: string;
 }
 
 export interface SampleCard {
@@ -37,22 +64,14 @@ export interface SampleScenario {
   notes: string;
 }
 
-export interface SimulatedCommandPreset {
-  id: string;
-  spokenText: string;
-  cardName: string;
-  cardCost: number;
-  targetRegionId: string;
-  targetLabel: string;
-}
-
 export interface ValidationEvaluation {
   commandText: string;
   cardName: string;
   targetRegionId: string;
   targetLabel: string;
+  hasCommand: boolean;
   isValid: boolean;
-  statusLabel: "VALID (SIMULATED)" | "INVALID (SIMULATED)";
+  statusLabel: "WAITING" | "VALID (DEMO PREVIEW)" | "INVALID (DEMO PREVIEW)";
   reason: string;
   suggestedAction: string;
 }

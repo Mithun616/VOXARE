@@ -2,7 +2,6 @@ import type {
   ActivityEvent,
   ReferenceRegion,
   SampleScenario,
-  SimulatedCommandPreset,
   ValidationEvaluation,
 } from "../types/dashboard";
 
@@ -138,113 +137,134 @@ export const SAMPLE_SCENARIOS: SampleScenario[] = [
   },
 ];
 
-export const SIMULATED_COMMAND_PRESETS: SimulatedCommandPreset[] = [
-  {
-    id: "cmd_fireball_right_bridge",
-    spokenText: "Play Fireball near the right bridge.",
-    cardName: "Fireball",
-    cardCost: 4,
-    targetRegionId: "right_bridge",
-    targetLabel: "Right Bridge (Ref)",
-  },
-  {
-    id: "cmd_giant_left_bridge",
-    spokenText: "Drop Giant at the left bridge.",
-    cardName: "Giant",
-    cardCost: 5,
-    targetRegionId: "left_bridge",
-    targetLabel: "Left Bridge (Ref)",
-  },
-  {
-    id: "cmd_arrows_left_lane",
-    spokenText: "Use Arrows on the left lane.",
-    cardName: "Arrows",
-    cardCost: 3,
-    targetRegionId: "left_lane",
-    targetLabel: "Left Lane (Ref)",
-  },
-  {
-    id: "cmd_valkyrie_middle",
-    spokenText: "Drop Valkyrie in the middle.",
-    cardName: "Valkyrie",
-    cardCost: 4,
-    targetRegionId: "river",
-    targetLabel: "Middle / River (Ref)",
-  },
+const KNOWN_CARD_ALIASES: Array<{ match: string; canonical: string }> = [
+  { match: "mini pekka", canonical: "Mini P.E.K.K.A" },
+  { match: "mini p.e.k.k.a", canonical: "Mini P.E.K.K.A" },
+  { match: "fireball", canonical: "Fireball" },
+  { match: "arrows", canonical: "Arrows" },
+  { match: "giant", canonical: "Giant" },
+  { match: "minions", canonical: "Minions" },
+  { match: "musketeer", canonical: "Musketeer" },
+  { match: "knight", canonical: "Knight" },
+  { match: "archers", canonical: "Archers" },
+  { match: "valkyrie", canonical: "Valkyrie" },
 ];
 
-export function evaluateSimulatedCommand(
-  preset: SimulatedCommandPreset,
+const KNOWN_REGION_KEYWORDS: Array<{ match: string; regionId: string; label: string }> = [
+  { match: "left bridge", regionId: "left_bridge", label: "Left Bridge (Ref)" },
+  { match: "right bridge", regionId: "right_bridge", label: "Right Bridge (Ref)" },
+  { match: "left lane", regionId: "left_lane", label: "Left Lane (Ref)" },
+  { match: "right lane", regionId: "right_lane", label: "Right Lane (Ref)" },
+  { match: "middle", regionId: "river", label: "Middle / River (Ref)" },
+  { match: "river", regionId: "river", label: "River / Side Boundary" },
+  { match: "left", regionId: "left_lane", label: "Left Lane (Ref)" },
+  { match: "right", regionId: "right_lane", label: "Right Lane (Ref)" },
+];
+
+/**
+ * Local demonstration preview matching real recognized speech text against
+ * sample hand/elixir state until Milestone 3/4 NLP & engine modules are built.
+ */
+export function evaluateRecognizedTranscript(
+  transcript: string,
   scenario: SampleScenario
 ): ValidationEvaluation {
-  const matchedCard = scenario.cards.find(
-    (card) => card.name.toLowerCase() === preset.cardName.toLowerCase()
-  );
-
-  if (!matchedCard) {
+  const cleaned = transcript.trim();
+  if (!cleaned) {
     return {
-      commandText: preset.spokenText,
-      cardName: preset.cardName,
-      targetRegionId: preset.targetRegionId,
-      targetLabel: preset.targetLabel,
+      commandText: "",
+      cardName: "—",
+      targetRegionId: "",
+      targetLabel: "—",
+      hasCommand: false,
       isValid: false,
-      statusLabel: "INVALID (SIMULATED)",
-      reason: `Card "${preset.cardName}" is not in the 4-card sample hand for ${scenario.label}.`,
-      suggestedAction: `Hold action — select an available card (${scenario.cards
+      statusLabel: "WAITING",
+      reason: "Record a voice command using the microphone to evaluate against the sample hand.",
+      suggestedAction: "No command captured yet (full NLP & decision engine pending in later milestones).",
+    };
+  }
+
+  const lower = cleaned.toLowerCase();
+  const cardHit = KNOWN_CARD_ALIASES.find((item) => lower.includes(item.match));
+  const regionHit = KNOWN_REGION_KEYWORDS.find((item) => lower.includes(item.match));
+
+  if (!cardHit) {
+    return {
+      commandText: cleaned,
+      cardName: "Unrecognized",
+      targetRegionId: regionHit?.regionId ?? "",
+      targetLabel: regionHit?.label ?? "Unspecified",
+      hasCommand: true,
+      isValid: false,
+      statusLabel: "INVALID (DEMO PREVIEW)",
+      reason: `No known sample card name found in "${cleaned}".`,
+      suggestedAction: `Try mentioning an active sample card (${scenario.cards
         .map((c) => c.name)
         .join(", ")}).`,
     };
   }
 
-  if (scenario.elixir < matchedCard.elixirCost) {
+  const matchedCard = scenario.cards.find(
+    (card) => card.name.toLowerCase() === cardHit.canonical.toLowerCase()
+  );
+
+  if (!matchedCard) {
     return {
-      commandText: preset.spokenText,
-      cardName: matchedCard.name,
-      targetRegionId: preset.targetRegionId,
-      targetLabel: preset.targetLabel,
+      commandText: cleaned,
+      cardName: cardHit.canonical,
+      targetRegionId: regionHit?.regionId ?? "",
+      targetLabel: regionHit?.label ?? "Unspecified",
+      hasCommand: true,
       isValid: false,
-      statusLabel: "INVALID (SIMULATED)",
-      reason: `Insufficient sample elixir (${scenario.elixir} available, ${matchedCard.elixirCost} required for ${matchedCard.name}).`,
-      suggestedAction: `Wait for +${matchedCard.elixirCost - scenario.elixir} elixir before simulating ${matchedCard.name}.`,
+      statusLabel: "INVALID (DEMO PREVIEW)",
+      reason: `Card "${cardHit.canonical}" is not in the 4-card sample hand for ${scenario.label}.`,
+      suggestedAction: `Hold action — available sample cards: ${scenario.cards
+        .map((c) => c.name)
+        .join(", ")}.`,
     };
   }
 
-  const remainingElixir = scenario.elixir - matchedCard.elixirCost;
+  if (scenario.elixir < matchedCard.elixirCost) {
+    return {
+      commandText: cleaned,
+      cardName: matchedCard.name,
+      targetRegionId: regionHit?.regionId ?? "",
+      targetLabel: regionHit?.label ?? "Unspecified",
+      hasCommand: true,
+      isValid: false,
+      statusLabel: "INVALID (DEMO PREVIEW)",
+      reason: `Insufficient sample elixir (${scenario.elixir} available, ${matchedCard.elixirCost} required for ${matchedCard.name}).`,
+      suggestedAction: `Wait for +${matchedCard.elixirCost - scenario.elixir} elixir.`,
+    };
+  }
+
+  const targetLabel = regionHit?.label ?? "Arena (Unspecified Region)";
   return {
-    commandText: preset.spokenText,
+    commandText: cleaned,
     cardName: matchedCard.name,
-    targetRegionId: preset.targetRegionId,
-    targetLabel: preset.targetLabel,
+    targetRegionId: regionHit?.regionId ?? "",
+    targetLabel,
+    hasCommand: true,
     isValid: true,
-    statusLabel: "VALID (SIMULATED)",
-    reason: `${matchedCard.name} is in hand (Slot ${matchedCard.slotIndex}) and costs ${matchedCard.elixirCost} of ${scenario.elixir} sample elixir.`,
-    suggestedAction: `Simulate ${matchedCard.name} (${matchedCard.elixirCost} elixir) → ${preset.targetLabel}. Projected remaining elixir: ${remainingElixir}.`,
+    statusLabel: "VALID (DEMO PREVIEW)",
+    reason: `${matchedCard.name} is in sample Slot ${matchedCard.slotIndex} (${matchedCard.elixirCost} of ${scenario.elixir} sample elixir).`,
+    suggestedAction: `Advisory preview: ${matchedCard.name} → ${targetLabel}. Remaining sample elixir: ${
+      scenario.elixir - matchedCard.elixirCost
+    }.`,
   };
 }
 
 export const INITIAL_ACTIVITY_LOG: ActivityEvent[] = [
   {
     id: "evt-1",
-    timestamp: "18:45:10",
+    timestamp: "Ready",
     category: "system",
-    message: "Dashboard initialized in local simulation mode (no live game control).",
+    message: "Companion UI loaded. Use the microphone button to record real speech.",
   },
   {
     id: "evt-2",
-    timestamp: "18:45:12",
+    timestamp: "Ready",
     category: "vision",
     message: "Loaded sample screenshot reference layout (game_screen_01.png, 720×1600).",
-  },
-  {
-    id: "evt-3",
-    timestamp: "18:45:14",
-    category: "voice",
-    message: 'Simulated voice preset ready: "Play Fireball near the right bridge."',
-  },
-  {
-    id: "evt-4",
-    timestamp: "18:45:15",
-    category: "validation",
-    message: "Simulated check passed: Fireball (4 elixir) valid for Right Bridge.",
   },
 ];

@@ -9,15 +9,17 @@ import {
   BATTLEFIELD_REFERENCE_REGIONS,
   INITIAL_ACTIVITY_LOG,
   SAMPLE_SCENARIOS,
-  SIMULATED_COMMAND_PRESETS,
-  evaluateSimulatedCommand,
+  evaluateRecognizedTranscript,
 } from "./data/sampleData";
 import type {
   ActivityEvent,
   BackendStatus,
   HealthResponse,
-  SimulatedCommandPreset,
+  SpeechHealthResponse,
+  TranscriptionResponse,
+  VoiceCaptureState,
 } from "./types/dashboard";
+import { MicrophoneSession, mapMicrophoneError } from "./utils/audioRecorder";
 
 function currentTimeString(): string {
   return new Date().toLocaleTimeString("en-GB", { hour12: false });
@@ -26,16 +28,19 @@ function currentTimeString(): string {
 export function App() {
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("checking");
   const [healthInfo, setHealthInfo] = useState<HealthResponse | null>(null);
+  const [speechHealth, setSpeechHealth] = useState<SpeechHealthResponse | null>(null);
   const [lastChecked, setLastChecked] = useState<string | null>(null);
 
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>(SAMPLE_SCENARIOS[0].id);
-  const [selectedPreset, setSelectedPreset] = useState<SimulatedCommandPreset>(
-    SIMULATED_COMMAND_PRESETS[0]
-  );
-  const [isListening, setIsListening] = useState<boolean>(false);
+  const [captureState, setCaptureState] = useState<VoiceCaptureState>("idle");
+  const [recognizedText, setRecognizedText] = useState<string>("");
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [transcriptionDurationMs, setTranscriptionDurationMs] = useState<number | null>(null);
+  const [audioDurationSeconds, setAudioDurationSeconds] = useState<number | null>(null);
+
   const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>(INITIAL_ACTIVITY_LOG);
 
-  const listenTimerRef = useRef<number | null>(null);
+  const micSessionRef = useRef<MicrophoneSession | null>(null);
 
   const activeScenario = useMemo(
     () => SAMPLE_SCENARIOS.find((s) => s.id === selectedScenarioId) ?? SAMPLE_SCENARIOS[0],
@@ -43,8 +48,8 @@ export function App() {
   );
 
   const validation = useMemo(
-    () => evaluateSimulatedCommand(selectedPreset, activeScenario),
-    [selectedPreset, activeScenario]
+    () => evaluateRecognizedTranscript(recognizedText, activeScenario),
+    [recognizedText, activeScenario]
   );
 
   const appendEvent = useCallback(
@@ -64,7 +69,7 @@ export function App() {
 
   const checkBackendHealth = useCallback(
     async (logResult = false) => {
-      const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "";
+      const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 3000);
 
@@ -83,12 +88,24 @@ export function App() {
         setBackendStatus("connected");
         setHealthInfo(data);
         setLastChecked(currentTimeString());
+
+        // Also check offline speech model readiness.
+        const speechRes = await fetch(`${apiBase}/api/speech/status`, {
+          method: "GET",
+          signal: controller.signal,
+        });
+        if (speechRes.ok) {
+          const speechData = (await speechRes.json()) as SpeechHealthResponse;
+          setSpeechHealth(speechData);
+        }
+
         if (logResult) {
           appendEvent("system", `Backend /health OK (${data.service} v${data.version}).`);
         }
       } catch {
         setBackendStatus("disconnected");
         setHealthInfo(null);
+        setSpeechHealth(null);
         setLastChecked(currentTimeString());
         if (logResult) {
           appendEvent("system", "Backend /health unreachable (Disconnected).");
@@ -108,57 +125,101 @@ export function App() {
 
     return () => {
       window.clearInterval(interval);
-      if (listenTimerRef.current !== null) {
-        window.clearTimeout(listenTimerRef.current);
+      if (micSessionRef.current) {
+        void micSessionRef.current.cancel();
       }
     };
   }, [checkBackendHealth]);
 
-  const handleToggleListening = () => {
-    if (isListening) {
-      if (listenTimerRef.current !== null) {
-        window.clearTimeout(listenTimerRef.current);
-        listenTimerRef.current = null;
-      }
-      setIsListening(false);
-      appendEvent("voice", "Simulated listening cancelled.");
-      return;
+  const handleStartRecording = async () => {
+    setVoiceError(null);
+    const session = new MicrophoneSession();
+    micSessionRef.current = session;
+
+    try {
+      await session.start();
+      setCaptureState("listening");
+      appendEvent("voice", "Microphone permission granted. Recording audio...");
+    } catch (err) {
+      micSessionRef.current = null;
+      const friendly = mapMicrophoneError(err);
+      setCaptureState("error");
+      setVoiceError(friendly);
+      appendEvent("voice", `Microphone error: ${friendly}`);
     }
+  };
 
-    setIsListening(true);
-    appendEvent("voice", "Simulated microphone listening started...");
+  const handleStopRecording = async () => {
+    const session = micSessionRef.current;
+    if (!session) return;
 
-    listenTimerRef.current = window.setTimeout(() => {
-      const currentIdx = SIMULATED_COMMAND_PRESETS.findIndex((p) => p.id === selectedPreset.id);
-      const nextPreset =
-        SIMULATED_COMMAND_PRESETS[(currentIdx + 1) % SIMULATED_COMMAND_PRESETS.length];
-      const nextEval = evaluateSimulatedCommand(nextPreset, activeScenario);
+    micSessionRef.current = null;
+    setCaptureState("processing");
+    setVoiceError(null);
 
-      setSelectedPreset(nextPreset);
-      setIsListening(false);
-      listenTimerRef.current = null;
+    try {
+      const { blob, durationSeconds } = await session.stop();
+      setAudioDurationSeconds(durationSeconds);
 
-      appendEvent("voice", `Simulated capture: "${nextPreset.spokenText}"`);
+      const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
+      const formData = new FormData();
+      formData.append("file", blob, "voice_command.wav");
+
+      let response: Response;
+      try {
+        response = await fetch(`${apiBase}/api/speech/transcribe`, {
+          method: "POST",
+          body: formData,
+        });
+      } catch {
+        setBackendStatus("disconnected");
+        throw new Error(
+          "Could not reach the FastAPI backend at /api/speech/transcribe. Ensure uvicorn is running."
+        );
+      }
+
+      const payload = (await response.json().catch(() => null)) as TranscriptionResponse | null;
+      if (!payload) {
+        throw new Error(`Unexpected response from speech server (HTTP ${response.status}).`);
+      }
+
+      setTranscriptionDurationMs(payload.duration_ms);
+
+      if (!response.ok) {
+        setCaptureState("error");
+        setVoiceError(payload.message);
+        appendEvent("voice", `Transcription failed (${payload.status}): ${payload.message}`);
+        return;
+      }
+
+      if (payload.status === "no_speech_detected" || !payload.text.trim()) {
+        setRecognizedText("");
+        setCaptureState("idle");
+        setVoiceError(payload.message);
+        appendEvent("voice", `No speech detected (${durationSeconds.toFixed(2)}s clip).`);
+        return;
+      }
+
+      setRecognizedText(payload.text);
+      setCaptureState("idle");
+      appendEvent(
+        "voice",
+        `Transcribed (${payload.duration_ms.toFixed(0)} ms): "${payload.text}"`
+      );
+      const nextEval = evaluateRecognizedTranscript(payload.text, activeScenario);
       appendEvent(
         "validation",
         `${nextEval.statusLabel}: ${nextEval.cardName} → ${nextEval.targetLabel}`
       );
-    }, 1000);
-  };
-
-  const handleSelectPreset = (preset: SimulatedCommandPreset) => {
-    if (listenTimerRef.current !== null) {
-      window.clearTimeout(listenTimerRef.current);
-      listenTimerRef.current = null;
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : "Failed to process or transcribe audio.";
+      setCaptureState("error");
+      setVoiceError(message);
+      appendEvent("voice", `Speech error: ${message}`);
     }
-    setIsListening(false);
-    setSelectedPreset(preset);
-    const nextEval = evaluateSimulatedCommand(preset, activeScenario);
-    appendEvent("voice", `Preset selected: "${preset.spokenText}"`);
-    appendEvent(
-      "validation",
-      `${nextEval.statusLabel}: ${nextEval.cardName} → ${nextEval.targetLabel}`
-    );
   };
 
   const handleSelectScenario = (scenarioId: string) => {
@@ -180,12 +241,15 @@ export function App() {
 
         <main className="vx-companion-stack">
           <VoiceCommandPanel
-            isListening={isListening}
-            recognizedCommand={selectedPreset.spokenText}
-            presets={SIMULATED_COMMAND_PRESETS}
-            selectedPresetId={selectedPreset.id}
-            onToggleListening={handleToggleListening}
-            onSelectPreset={handleSelectPreset}
+            captureState={captureState}
+            recognizedText={recognizedText}
+            errorMessage={voiceError}
+            transcriptionDurationMs={transcriptionDurationMs}
+            audioDurationSeconds={audioDurationSeconds}
+            backendStatus={backendStatus}
+            speechHealth={speechHealth}
+            onStartRecording={() => void handleStartRecording()}
+            onStopRecording={() => void handleStopRecording()}
           />
 
           <section className="vx-panel">
@@ -218,7 +282,7 @@ export function App() {
                 compact
               />
 
-              <CardPanel scenario={activeScenario} activeCardName={selectedPreset.cardName} />
+              <CardPanel scenario={activeScenario} activeCardName={validation.cardName} />
             </div>
           </section>
 

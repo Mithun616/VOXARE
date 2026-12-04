@@ -281,29 +281,40 @@ body {
   border: 1px solid var(--border-subtle);
 }
 
-.vx-state-chip.is-idle {
+.vx-state-chip.state-idle {
   color: var(--text-secondary);
   background: var(--bg-elevated);
 }
 
-.vx-state-chip.is-listening {
+.vx-state-chip.state-listening {
   color: #a5f3fc;
   background: rgba(34, 211, 238, 0.16);
   border-color: var(--accent-cyan);
+}
+
+.vx-state-chip.state-processing {
+  color: #e9d5ff;
+  background: rgba(168, 85, 247, 0.18);
+  border-color: var(--accent-purple);
+}
+
+.vx-state-chip.state-error {
+  color: #fecaca;
+  background: rgba(248, 113, 113, 0.16);
+  border-color: rgba(248, 113, 113, 0.5);
 }
 
 .vx-mic-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 9px;
 }
 
 .vx-mic-button {
   position: relative;
   flex-shrink: 0;
-  width: 72px;
-  height: 72px;
+  width: 78px;
+  height: 76px;
   border-radius: 14px;
   border: 1px solid var(--border-cyan);
   background: linear-gradient(145deg, rgba(34, 211, 238, 0.18), rgba(168, 85, 247, 0.18));
@@ -314,17 +325,28 @@ body {
   justify-content: center;
   gap: 3px;
   cursor: pointer;
-  transition: transform 0.12s, box-shadow 0.2s, border-color 0.2s;
+  transition: transform 0.12s, box-shadow 0.2s, border-color 0.2s, opacity 0.15s;
 }
 
-.vx-mic-button:hover {
+.vx-mic-button:hover:not(:disabled) {
   border-color: var(--accent-cyan);
   box-shadow: 0 0 18px rgba(34, 211, 238, 0.24);
 }
 
-.vx-mic-button.listening {
+.vx-mic-button:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+.vx-mic-button.state-listening {
+  border-color: var(--accent-red);
+  background: linear-gradient(145deg, rgba(248, 113, 113, 0.24), rgba(168, 85, 247, 0.2));
+  box-shadow: 0 0 22px rgba(248, 113, 113, 0.36);
+}
+
+.vx-mic-button.state-processing {
   border-color: var(--accent-purple);
-  box-shadow: 0 0 22px rgba(168, 85, 247, 0.42);
+  box-shadow: 0 0 20px rgba(168, 85, 247, 0.32);
 }
 
 .vx-mic-ring {
@@ -335,8 +357,8 @@ body {
   pointer-events: none;
 }
 
-.vx-mic-button.listening .vx-mic-ring {
-  border-color: rgba(34, 211, 238, 0.65);
+.vx-mic-button.state-listening .vx-mic-ring {
+  border-color: rgba(248, 113, 113, 0.65);
   animation: vxPulse 1s ease-in-out infinite;
 }
 
@@ -353,9 +375,13 @@ body {
 }
 
 .vx-mic-caption {
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   font-weight: 700;
   color: var(--accent-cyan);
+}
+
+.vx-mic-button.state-listening .vx-mic-caption {
+  color: #fecaca;
 }
 
 .vx-transcript-box {
@@ -369,42 +395,60 @@ body {
 
 .vx-transcript-text {
   margin: 0;
-  font-size: 0.86rem;
+  font-size: 0.84rem;
   font-weight: 600;
   color: var(--text-primary);
   line-height: 1.3;
 }
 
-.vx-preset-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
+.vx-transcript-text.is-placeholder {
+  font-weight: 400;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
 }
 
-.vx-preset-btn {
-  cursor: pointer;
-  background: var(--bg-elevated);
+.vx-speech-meta {
+  margin-top: 8px;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.69rem;
   color: var(--text-secondary);
+  background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: 7px;
-  padding: 6px 8px;
+  padding: 5px 8px;
+}
+
+.vx-speech-meta strong {
+  color: var(--accent-cyan);
+}
+
+.vx-error-banner {
+  margin-top: 8px;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: #fecaca;
+  background: rgba(248, 113, 113, 0.12);
+  border: 1px solid rgba(248, 113, 113, 0.42);
+  border-radius: 8px;
+  padding: 7px 9px;
+}
+
+.vx-info-banner {
+  margin-top: 8px;
   font-size: 0.7rem;
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: all 0.15s;
+  line-height: 1.35;
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  border-radius: 8px;
+  padding: 6px 8px;
 }
 
-.vx-preset-btn:hover {
-  color: var(--text-primary);
-  border-color: var(--border-cyan);
-}
-
-.vx-preset-btn.active {
-  color: #cffafe;
-  background: rgba(34, 211, 238, 0.14);
-  border-color: var(--accent-cyan);
+.vx-info-banner code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.68rem;
 }
 
 /* 3. Game Context (Thumbnail + Cards + Elixir) */
@@ -706,6 +750,12 @@ body {
   padding: 3px 8px;
   border-radius: 6px;
   white-space: nowrap;
+}
+
+.vx-validation-badge.is-waiting {
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
 }
 
 .vx-validation-badge.is-valid {

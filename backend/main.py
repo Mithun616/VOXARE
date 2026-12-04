@@ -1,9 +1,18 @@
 """FastAPI entry point for the VOXARE backend."""
 
-from fastapi import FastAPI
+from functools import lru_cache
+
+from fastapi import Depends, FastAPI, File, UploadFile
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from backend.config import settings
+from backend.models.speech import (
+    SpeechHealthResponse,
+    TranscriptionResponse,
+    TranscriptionStatus,
+)
+from backend.speech import SpeechTranscriptionService, VoskSpeechRecognizer
 
 
 class HealthResponse(BaseModel):
@@ -22,6 +31,12 @@ app = FastAPI(
 )
 
 
+@lru_cache(maxsize=1)
+def get_speech_service() -> SpeechTranscriptionService:
+    """Provide a cached SpeechTranscriptionService backed by local Vosk."""
+    return SpeechTranscriptionService(recognizer=VoskSpeechRecognizer())
+
+
 @app.get("/health", response_model=HealthResponse, tags=["system"])
 def health_check() -> HealthResponse:
     """Return basic service status to confirm the backend is running."""
@@ -31,3 +46,34 @@ def health_check() -> HealthResponse:
         version=settings.app_version,
         environment=settings.environment,
     )
+
+
+@app.get("/api/speech/status", response_model=SpeechHealthResponse, tags=["speech"])
+def speech_status(
+    speech_service: SpeechTranscriptionService = Depends(get_speech_service),
+) -> SpeechHealthResponse:
+    """Report whether the offline speech recognition engine and model are ready."""
+    return speech_service.get_status()
+
+
+@app.post("/api/speech/transcribe", response_model=TranscriptionResponse, tags=["speech"])
+async def transcribe_speech(
+    file: UploadFile = File(...),
+    speech_service: SpeechTranscriptionService = Depends(get_speech_service),
+):
+    """Transcribe an uploaded PCM WAV voice recording using the offline speech engine."""
+    audio_bytes = await file.read()
+    result = speech_service.transcribe_audio(audio_bytes)
+
+    status_code_map = {
+        TranscriptionStatus.SUCCESS: 200,
+        TranscriptionStatus.NO_SPEECH_DETECTED: 200,
+        TranscriptionStatus.EMPTY_AUDIO: 400,
+        TranscriptionStatus.INVALID_AUDIO: 400,
+        TranscriptionStatus.MODEL_MISSING: 503,
+        TranscriptionStatus.TRANSCRIPTION_FAILED: 500,
+    }
+    status_code = status_code_map.get(result.status, 500)
+    if status_code == 200:
+        return result
+    return JSONResponse(status_code=status_code, content=result.model_dump())

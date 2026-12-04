@@ -10,6 +10,12 @@ from backend.models.battlefield import (
     TowerCondition,
     TowerState,
 )
+from backend.models.speech import (
+    SpeechEngineStatus,
+    SpeechHealthResponse,
+    TranscriptionResponse,
+    TranscriptionStatus,
+)
 from backend.models.vision import (
     ImageDimensions,
     ImageProcessingStatus,
@@ -28,6 +34,10 @@ __all__ = [
     "RegionSource",
     "ScreenshotLoadResult",
     "ScreenshotMetadata",
+    "SpeechEngineStatus",
+    "SpeechHealthResponse",
     "TowerCondition",
     "TowerState",
+    "TranscriptionResponse",
+    "TranscriptionStatus",
 ]

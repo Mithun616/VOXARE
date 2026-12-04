@@ -1,0 +1,147 @@
+"""Offline Vosk speech recognizer implementation."""
+
+import json
+from pathlib import Path
+from typing import Optional
+
+from backend.config import settings
+from backend.models.speech import SpeechEngineStatus, SpeechHealthResponse
+from backend.speech.base import (
+    SpeechEngineUnavailableError,
+    SpeechModelNotFoundError,
+    SpeechRecognizer,
+    TARGET_SAMPLE_RATE,
+)
+
+
+def _looks_like_vosk_model(directory: Path) -> bool:
+    """Check whether a directory contains standard Vosk acoustic/config subdirectories."""
+    if not directory.is_dir():
+        return False
+    expected_markers = ("conf", "am", "graph", "ivector")
+    return any((directory / marker).exists() for marker in expected_markers)
+
+
+def resolve_vosk_model_dir(configured_dir: Path) -> Optional[Path]:
+    """Locate an installed Vosk model directory from configured_dir or models/vosk-model*."""
+    if _looks_like_vosk_model(configured_dir):
+        return configured_dir
+
+    # Also check one level inside configured_dir (e.g. models/vosk/vosk-model-small-en-us-0.15)
+    if configured_dir.is_dir():
+        for child in sorted(configured_dir.iterdir()):
+            if _looks_like_vosk_model(child):
+                return child
+
+    # Also check sibling directories under models/ (e.g. models/vosk-model-small-en-us-0.15)
+    models_root = configured_dir.parent
+    if models_root.is_dir():
+        for child in sorted(models_root.iterdir()):
+            if child.name.startswith("vosk-model") and _looks_like_vosk_model(child):
+                return child
+
+    return None
+
+
+class VoskSpeechRecognizer(SpeechRecognizer):
+    """Local offline speech-to-text using Vosk."""
+
+    engine_name = "vosk"
+
+    def __init__(self, model_dir: Optional[Path] = None) -> None:
+        self._configured_dir = model_dir or settings.vosk_model_dir
+        self._model = None
+        self._loaded_model_path: Optional[Path] = None
+
+    def _display_model_path(self) -> str:
+        try:
+            return str(self._configured_dir.relative_to(settings.project_root)).replace("\\", "/")
+        except ValueError:
+            return self._configured_dir.name
+
+    def is_ready(self) -> bool:
+        try:
+            import vosk  # noqa: F401
+        except ImportError:
+            return False
+        return resolve_vosk_model_dir(self._configured_dir) is not None
+
+    def get_status(self) -> SpeechHealthResponse:
+        display_path = self._display_model_path()
+        try:
+            import vosk  # noqa: F401
+        except ImportError:
+            return SpeechHealthResponse(
+                engine=self.engine_name,
+                status=SpeechEngineStatus.ENGINE_UNAVAILABLE,
+                model_configured=False,
+                model_path=display_path,
+                message="The 'vosk' Python package is not installed in the active environment.",
+            )
+
+        resolved = resolve_vosk_model_dir(self._configured_dir)
+        if resolved is None:
+            return SpeechHealthResponse(
+                engine=self.engine_name,
+                status=SpeechEngineStatus.MODEL_MISSING,
+                model_configured=False,
+                model_path=display_path,
+                message=(
+                    f"Offline Vosk model not found under '{display_path}'. "
+                    "Download a small English model (e.g., vosk-model-small-en-us-0.15) "
+                    "and extract it there."
+                ),
+            )
+
+        return SpeechHealthResponse(
+            engine=self.engine_name,
+            status=SpeechEngineStatus.READY,
+            model_configured=True,
+            model_path=display_path,
+            message=f"Offline Vosk speech model '{resolved.name}' is ready.",
+        )
+
+    def _ensure_model_loaded(self):
+        try:
+            import vosk
+        except ImportError as exc:
+            raise SpeechEngineUnavailableError(
+                "Vosk speech engine is unavailable in this Python environment."
+            ) from exc
+
+        resolved = resolve_vosk_model_dir(self._configured_dir)
+        if resolved is None:
+            raise SpeechModelNotFoundError(
+                f"Offline Vosk speech model not found under '{self._display_model_path()}'. "
+                "See README.md for offline model setup instructions."
+            )
+
+        if self._model is None or self._loaded_model_path != resolved:
+            vosk.SetLogLevel(-1)
+            self._model = vosk.Model(str(resolved))
+            self._loaded_model_path = resolved
+
+        return vosk, self._model
+
+    def transcribe_pcm16(self, pcm_bytes: bytes, sample_rate: int = TARGET_SAMPLE_RATE) -> str:
+        """Transcribe 16-bit mono PCM audio bytes using KaldiRecognizer."""
+        vosk, model = self._ensure_model_loaded()
+        recognizer = vosk.KaldiRecognizer(model, sample_rate)
+
+        chunk_size = 4000
+        segments: list[str] = []
+
+        for offset in range(0, len(pcm_bytes), chunk_size):
+            chunk = pcm_bytes[offset : offset + chunk_size]
+            if recognizer.AcceptWaveform(chunk):
+                result = json.loads(recognizer.Result())
+                chunk_text = str(result.get("text", "")).strip()
+                if chunk_text:
+                    segments.append(chunk_text)
+
+        final_result = json.loads(recognizer.FinalResult())
+        final_text = str(final_result.get("text", "")).strip()
+        if final_text:
+            segments.append(final_text)
+
+        return " ".join(segments).strip()

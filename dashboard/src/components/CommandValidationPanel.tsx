@@ -5,26 +5,28 @@ interface CommandValidationPanelProps {
 }
 
 export function CommandValidationPanel({ evaluation }: CommandValidationPanelProps) {
+  const badgeClass = !evaluation.hasCommand
+    ? "is-waiting"
+    : evaluation.isValid
+      ? "is-valid"
+      : "is-invalid";
+
   return (
     <section className="vx-panel">
       <div className="vx-panel-header">
         <div className="vx-panel-heading">
           <h2 className="vx-panel-title">Command Validation</h2>
-          <span className="vx-tag vx-tag-warn">Simulated</span>
+          <span className="vx-tag vx-tag-warn">Demo Preview</span>
         </div>
-        <span
-          className={`vx-validation-badge ${
-            evaluation.isValid ? "is-valid" : "is-invalid"
-          }`}
-        >
-          {evaluation.statusLabel}
-        </span>
+        <span className={`vx-validation-badge ${badgeClass}`}>{evaluation.statusLabel}</span>
       </div>
 
       <div className="vx-validation-rows">
         <div className="vx-val-item">
           <span className="vx-field-label">Recognised Command</span>
-          <p className="vx-val-value">&ldquo;{evaluation.commandText}&rdquo;</p>
+          <p className="vx-val-value">
+            {evaluation.hasCommand ? `“${evaluation.commandText}”` : "Waiting for voice input..."}
+          </p>
         </div>
 
         <div className="vx-val-split">
