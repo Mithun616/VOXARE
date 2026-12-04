@@ -102,3 +102,9 @@ Thumbs.db
 
 # Duplicate misspelled screenshots folder (originals preserved locally; tracked under assets/screenshots/)
 assests/
+
+# Personal voice benchmark audio recordings and local manifest (never commit personal audio)
+assets/audio/benchmark/*.wav
+assets/audio/benchmark/*.mp3
+assets/audio/benchmark/*.ogg
+assets/audio/benchmark/manifest.json

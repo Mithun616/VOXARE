@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import time
 from typing import Optional
 
 from backend.config import settings
@@ -52,6 +53,16 @@ class VoskSpeechRecognizer(SpeechRecognizer):
         self._configured_dir = model_dir or settings.vosk_model_dir
         self._model = None
         self._loaded_model_path: Optional[Path] = None
+        self._last_model_load_ms: Optional[float] = None
+
+    @property
+    def last_model_load_ms(self) -> Optional[float]:
+        return self._last_model_load_ms
+
+    @property
+    def model_name(self) -> str:
+        resolved = resolve_vosk_model_dir(self._configured_dir)
+        return resolved.name if resolved is not None else "vosk-model-small-en-us-0.15"
 
     def _display_model_path(self) -> str:
         try:
@@ -117,9 +128,11 @@ class VoskSpeechRecognizer(SpeechRecognizer):
             )
 
         if self._model is None or self._loaded_model_path != resolved:
+            started = time.perf_counter()
             vosk.SetLogLevel(-1)
             self._model = vosk.Model(str(resolved))
             self._loaded_model_path = resolved
+            self._last_model_load_ms = round((time.perf_counter() - started) * 1000.0, 2)
 
         return vosk, self._model
 

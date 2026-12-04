@@ -1,5 +1,7 @@
 import type {
   ActivityEvent,
+  CommandParseResponse,
+  ParsedAction,
   ReferenceRegion,
   SampleScenario,
   ValidationEvaluation,
@@ -85,10 +87,6 @@ export const BATTLEFIELD_REFERENCE_REGIONS: ReferenceRegion[] = [
   },
 ];
 
-/**
- * Sample hand/elixir scenarios populated from the three inspected screenshots
- * in assets/screenshots/. Clearly labeled as sample demonstration data.
- */
 export const SAMPLE_SCENARIOS: SampleScenario[] = [
   {
     id: "screen_01",
@@ -137,40 +135,40 @@ export const SAMPLE_SCENARIOS: SampleScenario[] = [
   },
 ];
 
-const KNOWN_CARD_ALIASES: Array<{ match: string; canonical: string }> = [
-  { match: "mini pekka", canonical: "Mini P.E.K.K.A" },
-  { match: "mini p.e.k.k.a", canonical: "Mini P.E.K.K.A" },
-  { match: "fireball", canonical: "Fireball" },
-  { match: "arrows", canonical: "Arrows" },
-  { match: "giant", canonical: "Giant" },
-  { match: "minions", canonical: "Minions" },
-  { match: "musketeer", canonical: "Musketeer" },
-  { match: "knight", canonical: "Knight" },
-  { match: "archers", canonical: "Archers" },
-  { match: "valkyrie", canonical: "Valkyrie" },
-];
+function mapActionToRegionId(action: ParsedAction): { id: string; label: string } {
+  if (action.target_type === "bridge" && action.target_side === "left") {
+    return { id: "left_bridge", label: "Left Bridge (Ref)" };
+  }
+  if (action.target_type === "bridge" && action.target_side === "right") {
+    return { id: "right_bridge", label: "Right Bridge (Ref)" };
+  }
+  if (action.target_type === "lane" && action.target_side === "left") {
+    return { id: "left_lane", label: "Left Lane (Ref)" };
+  }
+  if (action.target_type === "lane" && action.target_side === "right") {
+    return { id: "right_lane", label: "Right Lane (Ref)" };
+  }
+  if (action.target_type === "tower" && action.target_side === "left") {
+    return { id: "opp_left_princess", label: "Left Tower (Ref)" };
+  }
+  if (action.target_type === "tower" && action.target_side === "right") {
+    return { id: "opp_right_princess", label: "Right Tower (Ref)" };
+  }
+  if (action.target_type === "tower" && action.target_side === "center") {
+    return { id: "player_king", label: "King Tower (Ref)" };
+  }
+  if (action.target_type === "middle") {
+    return { id: "river", label: "Middle / River (Ref)" };
+  }
+  return { id: "", label: action.target_phrase || "Unspecified" };
+}
 
-const KNOWN_REGION_KEYWORDS: Array<{ match: string; regionId: string; label: string }> = [
-  { match: "left bridge", regionId: "left_bridge", label: "Left Bridge (Ref)" },
-  { match: "right bridge", regionId: "right_bridge", label: "Right Bridge (Ref)" },
-  { match: "left lane", regionId: "left_lane", label: "Left Lane (Ref)" },
-  { match: "right lane", regionId: "right_lane", label: "Right Lane (Ref)" },
-  { match: "middle", regionId: "river", label: "Middle / River (Ref)" },
-  { match: "river", regionId: "river", label: "River / Side Boundary" },
-  { match: "left", regionId: "left_lane", label: "Left Lane (Ref)" },
-  { match: "right", regionId: "right_lane", label: "Right Lane (Ref)" },
-];
-
-/**
- * Local demonstration preview matching real recognized speech text against
- * sample hand/elixir state until Milestone 3/4 NLP & engine modules are built.
- */
-export function evaluateRecognizedTranscript(
-  transcript: string,
-  scenario: SampleScenario
+export function evaluateParsedCommand(
+  parsed: CommandParseResponse | null,
+  scenario: SampleScenario,
+  correctionConfirmed: boolean
 ): ValidationEvaluation {
-  const cleaned = transcript.trim();
-  if (!cleaned) {
+  if (!parsed || !parsed.original_transcript.trim()) {
     return {
       commandText: "",
       cardName: "—",
@@ -179,46 +177,74 @@ export function evaluateRecognizedTranscript(
       hasCommand: false,
       isValid: false,
       statusLabel: "WAITING",
-      reason: "Record a voice command using the microphone to evaluate against the sample hand.",
-      suggestedAction: "No command captured yet (full NLP & decision engine pending in later milestones).",
+      reason: "Record a voice command to transcribe and parse it.",
+      suggestedAction: "No command recorded yet (game execution not implemented).",
     };
   }
 
-  const lower = cleaned.toLowerCase();
-  const cardHit = KNOWN_CARD_ALIASES.find((item) => lower.includes(item.match));
-  const regionHit = KNOWN_REGION_KEYWORDS.find((item) => lower.includes(item.match));
-
-  if (!cardHit) {
+  const primary = parsed.actions[0];
+  if (!primary || parsed.status === "unrecognized") {
     return {
-      commandText: cleaned,
+      commandText: parsed.original_transcript,
       cardName: "Unrecognized",
-      targetRegionId: regionHit?.regionId ?? "",
-      targetLabel: regionHit?.label ?? "Unspecified",
+      targetRegionId: "",
+      targetLabel: "—",
       hasCommand: true,
       isValid: false,
-      statusLabel: "INVALID (DEMO PREVIEW)",
-      reason: `No known sample card name found in "${cleaned}".`,
-      suggestedAction: `Try mentioning an active sample card (${scenario.cards
-        .map((c) => c.name)
-        .join(", ")}).`,
+      statusLabel: "INVALID (ADVISORY)",
+      reason: parsed.message,
+      suggestedAction: "Rephrase command with a card name and arena target.",
     };
   }
 
+  const region = mapActionToRegionId(primary);
+
+  if (parsed.confirmation_required && !correctionConfirmed) {
+    return {
+      commandText: parsed.original_transcript,
+      cardName: primary.card ?? "Missing",
+      targetRegionId: region.id,
+      targetLabel: region.label,
+      hasCommand: true,
+      isValid: false,
+      statusLabel: "NEEDS CONFIRMATION",
+      reason: parsed.message,
+      suggestedAction: parsed.proposed_transcript
+        ? `Confirm proposed interpretation ("${parsed.proposed_transcript}") before proceeding.`
+        : "Clarify or re-record command; unconfirmed ambiguous transcripts are never executed.",
+    };
+  }
+
+  if (primary.action === "save_elixir") {
+    return {
+      commandText: parsed.proposed_transcript ?? parsed.original_transcript,
+      cardName: "Hold / Save Elixir",
+      targetRegionId: "",
+      targetLabel: "None",
+      hasCommand: true,
+      isValid: true,
+      statusLabel: "VALID (ADVISORY)",
+      reason: `Parsed save-elixir instruction against ${scenario.elixir} sample elixir.`,
+      suggestedAction: "Advisory: Hold card deployment and accumulate elixir (no live control).",
+    };
+  }
+
+  const cardName = primary.card ?? "Unknown";
   const matchedCard = scenario.cards.find(
-    (card) => card.name.toLowerCase() === cardHit.canonical.toLowerCase()
+    (card) => card.name.toLowerCase() === cardName.toLowerCase()
   );
 
   if (!matchedCard) {
     return {
-      commandText: cleaned,
-      cardName: cardHit.canonical,
-      targetRegionId: regionHit?.regionId ?? "",
-      targetLabel: regionHit?.label ?? "Unspecified",
+      commandText: parsed.proposed_transcript ?? parsed.original_transcript,
+      cardName,
+      targetRegionId: region.id,
+      targetLabel: region.label,
       hasCommand: true,
       isValid: false,
-      statusLabel: "INVALID (DEMO PREVIEW)",
-      reason: `Card "${cardHit.canonical}" is not in the 4-card sample hand for ${scenario.label}.`,
-      suggestedAction: `Hold action — available sample cards: ${scenario.cards
+      statusLabel: "INVALID (ADVISORY)",
+      reason: `Card "${cardName}" is not in the 4-card sample hand for ${scenario.label}.`,
+      suggestedAction: `Advisory hold — available sample cards: ${scenario.cards
         .map((c) => c.name)
         .join(", ")}.`,
     };
@@ -226,31 +252,28 @@ export function evaluateRecognizedTranscript(
 
   if (scenario.elixir < matchedCard.elixirCost) {
     return {
-      commandText: cleaned,
+      commandText: parsed.proposed_transcript ?? parsed.original_transcript,
       cardName: matchedCard.name,
-      targetRegionId: regionHit?.regionId ?? "",
-      targetLabel: regionHit?.label ?? "Unspecified",
+      targetRegionId: region.id,
+      targetLabel: region.label,
       hasCommand: true,
       isValid: false,
-      statusLabel: "INVALID (DEMO PREVIEW)",
-      reason: `Insufficient sample elixir (${scenario.elixir} available, ${matchedCard.elixirCost} required for ${matchedCard.name}).`,
-      suggestedAction: `Wait for +${matchedCard.elixirCost - scenario.elixir} elixir.`,
+      statusLabel: "INVALID (ADVISORY)",
+      reason: `Insufficient sample elixir (${scenario.elixir} available, ${matchedCard.elixirCost} required).`,
+      suggestedAction: `Advisory hold — wait for +${matchedCard.elixirCost - scenario.elixir} elixir.`,
     };
   }
 
-  const targetLabel = regionHit?.label ?? "Arena (Unspecified Region)";
   return {
-    commandText: cleaned,
+    commandText: parsed.proposed_transcript ?? parsed.original_transcript,
     cardName: matchedCard.name,
-    targetRegionId: regionHit?.regionId ?? "",
-    targetLabel,
+    targetRegionId: region.id,
+    targetLabel: region.label,
     hasCommand: true,
     isValid: true,
-    statusLabel: "VALID (DEMO PREVIEW)",
+    statusLabel: "VALID (ADVISORY)",
     reason: `${matchedCard.name} is in sample Slot ${matchedCard.slotIndex} (${matchedCard.elixirCost} of ${scenario.elixir} sample elixir).`,
-    suggestedAction: `Advisory preview: ${matchedCard.name} → ${targetLabel}. Remaining sample elixir: ${
-      scenario.elixir - matchedCard.elixirCost
-    }.`,
+    suggestedAction: `Advisory preview: ${matchedCard.name} → ${region.label} (no live game execution).`,
   };
 }
 
@@ -259,7 +282,7 @@ export const INITIAL_ACTIVITY_LOG: ActivityEvent[] = [
     id: "evt-1",
     timestamp: "Ready",
     category: "system",
-    message: "Companion UI loaded. Use the microphone button to record real speech.",
+    message: "Companion UI ready. Choose Transcribe or Benchmark and record real audio.",
   },
   {
     id: "evt-2",

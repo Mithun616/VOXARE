@@ -32,9 +32,26 @@ class Settings:
         os.getenv("VOXARE_SCREENSHOTS_DIR", str(PROJECT_ROOT / "assets" / "screenshots"))
     )
 
-    # Local speech model directory (used starting in Milestone 3)
+    # Local speech model directories (kept outside Git under /models/)
     vosk_model_dir: Path = Path(
         os.getenv("VOXARE_VOSK_MODEL_DIR", str(PROJECT_ROOT / "models" / "vosk"))
+    )
+    faster_whisper_model_size: str = os.getenv("VOXARE_WHISPER_MODEL", "base.en")
+    faster_whisper_model_dir: Path = Path(
+        os.getenv(
+            "VOXARE_WHISPER_MODEL_DIR",
+            str(PROJECT_ROOT / "models" / "faster-whisper"),
+        )
+    )
+    faster_whisper_device: str = os.getenv("VOXARE_WHISPER_DEVICE", "auto")
+    faster_whisper_compute_type: str = os.getenv("VOXARE_WHISPER_COMPUTE_TYPE", "auto")
+
+    # Local personal voice benchmark dataset (ignored in Git)
+    benchmark_audio_dir: Path = Path(
+        os.getenv(
+            "VOXARE_BENCHMARK_AUDIO_DIR",
+            str(PROJECT_ROOT / "assets" / "audio" / "benchmark"),
+        )
     )
 
 

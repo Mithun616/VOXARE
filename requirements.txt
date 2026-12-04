@@ -8,8 +8,9 @@ uvicorn>=0.24.0
 pydantic>=2.0.0
 python-multipart>=0.0.9
 
-# Offline speech recognition (Milestone 2)
+# Offline speech recognition (Milestone 2 / 2B)
 vosk>=0.3.45
+faster-whisper>=1.1.0
 
 # Computer vision and image loading (Milestone 2A)
 opencv-python>=4.9.0

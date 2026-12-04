@@ -9,15 +9,18 @@ import {
   BATTLEFIELD_REFERENCE_REGIONS,
   INITIAL_ACTIVITY_LOG,
   SAMPLE_SCENARIOS,
-  evaluateRecognizedTranscript,
+  evaluateParsedCommand,
 } from "./data/sampleData";
 import type {
   ActivityEvent,
   BackendStatus,
+  BenchmarkResponse,
+  CommandParseResponse,
   HealthResponse,
-  SpeechHealthResponse,
+  SpeechEnginesResponse,
   TranscriptionResponse,
   VoiceCaptureState,
+  VoiceMode,
 } from "./types/dashboard";
 import { MicrophoneSession, mapMicrophoneError } from "./utils/audioRecorder";
 
@@ -28,18 +31,25 @@ function currentTimeString(): string {
 export function App() {
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("checking");
   const [healthInfo, setHealthInfo] = useState<HealthResponse | null>(null);
-  const [speechHealth, setSpeechHealth] = useState<SpeechHealthResponse | null>(null);
+  const [enginesInfo, setEnginesInfo] = useState<SpeechEnginesResponse | null>(null);
   const [lastChecked, setLastChecked] = useState<string | null>(null);
 
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>(SAMPLE_SCENARIOS[0].id);
+  const [voiceMode, setVoiceMode] = useState<VoiceMode>("transcribe");
   const [captureState, setCaptureState] = useState<VoiceCaptureState>("idle");
   const [recognizedText, setRecognizedText] = useState<string>("");
+  const [parsedCommand, setParsedCommand] = useState<CommandParseResponse | null>(null);
+  const [correctionConfirmed, setCorrectionConfirmed] = useState<boolean>(false);
+
+  const [expectedTranscript, setExpectedTranscript] = useState<string>("");
+  const [saveSampleLocally, setSaveSampleLocally] = useState<boolean>(false);
+  const [benchmarkResult, setBenchmarkResult] = useState<BenchmarkResponse | null>(null);
+
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [transcriptionDurationMs, setTranscriptionDurationMs] = useState<number | null>(null);
   const [audioDurationSeconds, setAudioDurationSeconds] = useState<number | null>(null);
 
   const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>(INITIAL_ACTIVITY_LOG);
-
   const micSessionRef = useRef<MicrophoneSession | null>(null);
 
   const activeScenario = useMemo(
@@ -48,8 +58,8 @@ export function App() {
   );
 
   const validation = useMemo(
-    () => evaluateRecognizedTranscript(recognizedText, activeScenario),
-    [recognizedText, activeScenario]
+    () => evaluateParsedCommand(parsedCommand, activeScenario, correctionConfirmed),
+    [parsedCommand, activeScenario, correctionConfirmed]
   );
 
   const appendEvent = useCallback(
@@ -89,14 +99,13 @@ export function App() {
         setHealthInfo(data);
         setLastChecked(currentTimeString());
 
-        // Also check offline speech model readiness.
-        const speechRes = await fetch(`${apiBase}/api/speech/status`, {
+        const enginesRes = await fetch(`${apiBase}/api/speech/engines`, {
           method: "GET",
           signal: controller.signal,
         });
-        if (speechRes.ok) {
-          const speechData = (await speechRes.json()) as SpeechHealthResponse;
-          setSpeechHealth(speechData);
+        if (enginesRes.ok) {
+          const enginesPayload = (await enginesRes.json()) as SpeechEnginesResponse;
+          setEnginesInfo(enginesPayload);
         }
 
         if (logResult) {
@@ -105,7 +114,7 @@ export function App() {
       } catch {
         setBackendStatus("disconnected");
         setHealthInfo(null);
-        setSpeechHealth(null);
+        setEnginesInfo(null);
         setLastChecked(currentTimeString());
         if (logResult) {
           appendEvent("system", "Backend /health unreachable (Disconnected).");
@@ -131,6 +140,25 @@ export function App() {
     };
   }, [checkBackendHealth]);
 
+  const parseTranscriptWithBackend = useCallback(
+    async (transcript: string) => {
+      const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
+      const res = await fetch(`${apiBase}/api/commands/parse`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ transcript }),
+      });
+      if (!res.ok) {
+        throw new Error(`Command parser failed (HTTP ${res.status})`);
+      }
+      const parsed = (await res.json()) as CommandParseResponse;
+      setParsedCommand(parsed);
+      setCorrectionConfirmed(false);
+      return parsed;
+    },
+    []
+  );
+
   const handleStartRecording = async () => {
     setVoiceError(null);
     const session = new MicrophoneSession();
@@ -139,7 +167,7 @@ export function App() {
     try {
       await session.start();
       setCaptureState("listening");
-      appendEvent("voice", "Microphone permission granted. Recording audio...");
+      appendEvent("voice", `Microphone recording started (${voiceMode} mode)...`);
     } catch (err) {
       micSessionRef.current = null;
       const friendly = mapMicrophoneError(err);
@@ -165,6 +193,46 @@ export function App() {
       const formData = new FormData();
       formData.append("file", blob, "voice_command.wav");
 
+      if (voiceMode === "benchmark") {
+        formData.append("expected_transcript", expectedTranscript);
+        formData.append("save_sample", String(saveSampleLocally));
+
+        let response: Response;
+        try {
+          response = await fetch(`${apiBase}/api/speech/benchmark`, {
+            method: "POST",
+            body: formData,
+          });
+        } catch {
+          setBackendStatus("disconnected");
+          throw new Error("Could not reach /api/speech/benchmark. Ensure uvicorn is running.");
+        }
+
+        if (!response.ok) {
+          const errBody = (await response.json().catch(() => null)) as { detail?: string } | null;
+          throw new Error(errBody?.detail ?? `Benchmark failed (HTTP ${response.status}).`);
+        }
+
+        const bench = (await response.json()) as BenchmarkResponse;
+        setBenchmarkResult(bench);
+
+        // Pick the first non-empty transcript to feed into the command parser preview.
+        const primaryHit = bench.results.find((r) => r.raw_transcript.trim()) ?? bench.results[0];
+        const rawText = primaryHit?.raw_transcript ?? "";
+        setRecognizedText(rawText);
+        setCaptureState("idle");
+
+        appendEvent("voice", `Benchmark completed (${bench.summary_note})`);
+        if (rawText) {
+          const parsed = await parseTranscriptWithBackend(rawText);
+          appendEvent("validation", `Parsed status=${parsed.status} for "${rawText}"`);
+        } else {
+          setParsedCommand(null);
+        }
+        return;
+      }
+
+      // Standard single-engine transcription mode
       let response: Response;
       try {
         response = await fetch(`${apiBase}/api/speech/transcribe`, {
@@ -194,6 +262,7 @@ export function App() {
 
       if (payload.status === "no_speech_detected" || !payload.text.trim()) {
         setRecognizedText("");
+        setParsedCommand(null);
         setCaptureState("idle");
         setVoiceError(payload.message);
         appendEvent("voice", `No speech detected (${durationSeconds.toFixed(2)}s clip).`);
@@ -206,11 +275,8 @@ export function App() {
         "voice",
         `Transcribed (${payload.duration_ms.toFixed(0)} ms): "${payload.text}"`
       );
-      const nextEval = evaluateRecognizedTranscript(payload.text, activeScenario);
-      appendEvent(
-        "validation",
-        `${nextEval.statusLabel}: ${nextEval.cardName} → ${nextEval.targetLabel}`
-      );
+      const parsed = await parseTranscriptWithBackend(payload.text);
+      appendEvent("validation", `Parser status: ${parsed.status} (${parsed.actions.length} action).`);
     } catch (err) {
       const message =
         err instanceof Error && err.message
@@ -229,6 +295,11 @@ export function App() {
     appendEvent("vision", `Switched sample to ${target.label}.`);
   };
 
+  const handleConfirmCorrection = () => {
+    setCorrectionConfirmed(true);
+    appendEvent("validation", "User confirmed proposed transcript interpretation.");
+  };
+
   return (
     <div className="vx-companion-frame">
       <div className="vx-companion-shell">
@@ -241,13 +312,20 @@ export function App() {
 
         <main className="vx-companion-stack">
           <VoiceCommandPanel
+            mode={voiceMode}
             captureState={captureState}
             recognizedText={recognizedText}
             errorMessage={voiceError}
             transcriptionDurationMs={transcriptionDurationMs}
             audioDurationSeconds={audioDurationSeconds}
             backendStatus={backendStatus}
-            speechHealth={speechHealth}
+            enginesInfo={enginesInfo}
+            expectedTranscript={expectedTranscript}
+            saveSampleLocally={saveSampleLocally}
+            benchmarkResult={benchmarkResult}
+            onModeChange={setVoiceMode}
+            onExpectedTranscriptChange={setExpectedTranscript}
+            onSaveSampleChange={setSaveSampleLocally}
             onStartRecording={() => void handleStartRecording()}
             onStopRecording={() => void handleStopRecording()}
           />
@@ -286,7 +364,12 @@ export function App() {
             </div>
           </section>
 
-          <CommandValidationPanel evaluation={validation} />
+          <CommandValidationPanel
+            parsedCommand={parsedCommand}
+            evaluation={validation}
+            correctionConfirmed={correctionConfirmed}
+            onConfirmCorrection={handleConfirmCorrection}
+          />
 
           <ActivityLog events={activityEvents} />
         </main>

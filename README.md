@@ -79,16 +79,43 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### 2b. Configure the offline Vosk speech model
+### 2b. Configure offline speech models (Vosk and faster-whisper)
 
-1. Download the lightweight English model (`vosk-model-small-en-us-0.15`, ~40 MB) from the official Vosk models page: `https://alphacephei.com/vosk/models`
-2. Extract the archive so the model files live under `models/vosk/` (for example, `models/vosk/vosk-model-small-en-us-0.15/conf`, `am`, `graph`), **or** point `VOXARE_VOSK_MODEL_DIR` to the extracted folder.
+#### Option A: Vosk (Lightweight CPU engine)
+1. Download `vosk-model-small-en-us-0.15` (~40 MB) from `https://alphacephei.com/vosk/models`.
+2. Extract it under `models/vosk/` (e.g., `models/vosk/vosk-model-small-en-us-0.15/conf`, `am`, `graph`) or set `VOXARE_VOSK_MODEL_DIR`.
 3. Keep `models/` untracked (already excluded in `.gitignore`).
-4. Verify readiness after starting the backend:
+
+#### Option B: faster-whisper (Default `base.en`, CPU + optional NVIDIA CUDA)
+- **Selected default (`base.en`, ~142 MB):** Balanced English accuracy and low memory footprint so laptops with 2 GB VRAM (e.g., GeForce MX550) or CPU-only setups can run offline without OOM. Configurable via `VOXARE_WHISPER_MODEL` (`tiny.en`, `base.en`, `small.en`).
+- **Pre-download locally into `models/faster-whisper/`** (recommended so startup never downloads unexpectedly):
+  ```powershell
+  python -c "from faster_whisper import WhisperModel; WhisperModel('base.en', device='cpu', compute_type='int8', download_root='models/faster-whisper')"
+  ```
+- **Or allow on-demand download** on first transcription by setting `$env:VOXARE_WHISPER_ALLOW_DOWNLOAD = "true"` before starting `uvicorn`.
+- **CPU & GPU requirements:** CUDA (`float16`) is used automatically when CTranslate2 detects a compatible NVIDIA GPU + CUDA runtime; otherwise VOXARE falls back automatically to CPU (`int8`). Sequential benchmarking avoids running both engines concurrently to protect limited VRAM.
+
+Verify both engines and detected hardware:
 
 ```powershell
-Invoke-RestMethod -Uri http://127.0.0.1:8000/api/speech/status
+Invoke-RestMethod -Uri http://127.0.0.1:8000/api/speech/engines
 ```
+
+### 2c. Benchmarking Vosk vs faster-whisper on real recordings
+
+1. Open the dashboard and switch the **Voice & Speech** panel to **Benchmark (Vosk vs Whisper)**.
+2. Enter your confirmed ground-truth prompt in **Expected Ground-Truth Transcript** (see starter prompts in [assets/audio/benchmark/README.md](assets/audio/benchmark/README.md)).
+3. Optionally check **Save WAV + manifest locally** to archive `.wav` samples and confirmed transcripts in `assets/audio/benchmark/` (ignored by Git).
+4. Click **Start Mic**, speak naturally, and click **Stop & Bench** to run `POST /api/speech/benchmark` sequentially on identical 16 kHz mono WAV audio.
+
+**Interpreting metrics:**
+- **WER (Word Error Rate):** `(Substitutions + Deletions + Insertions) / Reference Words` after punctuation/case normalization (`0.0%` = exact word match).
+- **Exact Match / Card & Location Match:** Measures whether the raw transcript preserves exact phrasing, card names, and arena regions.
+- **Latency (ms) & Model Load (ms):** Processing time for the audio clip vs. one-time lazy model load cost.
+
+**Known speech recognition limitations:**
+- Accuracy varies significantly with microphone quality, room/fan background noise, speaker accent, speaking speed, and chosen model size.
+- Benchmarks from a single laptop should not be assumed universal across different hardware.
 
 ### 3. Run the FastAPI backend
 

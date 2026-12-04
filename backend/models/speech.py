@@ -1,6 +1,7 @@
-"""Pydantic models for offline speech recognition and transcription responses."""
+"""Pydantic models for offline speech recognition, engine status, and benchmarking."""
 
 from enum import Enum
+from typing import List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -47,3 +48,61 @@ class TranscriptionResponse(BaseModel):
         description="Duration of the validated audio clip in seconds.",
     )
     message: str = Field(..., description="Safe human-readable status message.")
+
+
+class HardwareInfo(BaseModel):
+    """Host CPU and CUDA capability summary recorded alongside benchmarks."""
+
+    cpu: str
+    cpu_cores: int = Field(..., ge=1)
+    cuda_available: bool
+    cuda_device_count: int = Field(..., ge=0)
+
+
+class EngineSummary(BaseModel):
+    """Readiness and configuration details for a speech recognition engine."""
+
+    engine: str
+    status: SpeechEngineStatus
+    model_name: str
+    device: str
+    compute_type: str
+    ready: bool
+    model_load_ms: Optional[float] = Field(default=None, ge=0.0)
+    message: str
+
+
+class SpeechEnginesResponse(BaseModel):
+    """Response returned by GET /api/speech/engines."""
+
+    hardware: HardwareInfo
+    engines: List[EngineSummary]
+
+
+class EngineBenchmarkResult(BaseModel):
+    """Per-engine outcome from running identical WAV audio through the benchmark."""
+
+    engine: str
+    status: TranscriptionStatus
+    raw_transcript: str = ""
+    normalized_transcript: str = ""
+    wer: Optional[float] = Field(default=None, ge=0.0)
+    exact_match: Optional[bool] = None
+    card_match: Optional[bool] = None
+    location_match: Optional[bool] = None
+    latency_ms: float = Field(..., ge=0.0)
+    model_load_ms: Optional[float] = Field(default=None, ge=0.0)
+    device: str = "cpu"
+    compute_type: str = "default"
+    error_message: Optional[str] = None
+
+
+class BenchmarkResponse(BaseModel):
+    """Response returned by POST /api/speech/benchmark."""
+
+    expected_transcript: str = ""
+    audio_duration_seconds: float = Field(..., ge=0.0)
+    saved_sample_path: Optional[str] = None
+    hardware: HardwareInfo
+    results: List[EngineBenchmarkResult]
+    summary_note: str

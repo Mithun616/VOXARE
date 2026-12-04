@@ -1,33 +1,91 @@
-import type { ValidationEvaluation } from "../types/dashboard";
+import type { CommandParseResponse, ValidationEvaluation } from "../types/dashboard";
 
 interface CommandValidationPanelProps {
+  parsedCommand: CommandParseResponse | null;
   evaluation: ValidationEvaluation;
+  correctionConfirmed: boolean;
+  onConfirmCorrection: () => void;
 }
 
-export function CommandValidationPanel({ evaluation }: CommandValidationPanelProps) {
+export function CommandValidationPanel({
+  parsedCommand,
+  evaluation,
+  correctionConfirmed,
+  onConfirmCorrection,
+}: CommandValidationPanelProps) {
   const badgeClass = !evaluation.hasCommand
     ? "is-waiting"
-    : evaluation.isValid
-      ? "is-valid"
-      : "is-invalid";
+    : evaluation.statusLabel === "NEEDS CONFIRMATION"
+      ? "is-warn"
+      : evaluation.isValid
+        ? "is-valid"
+        : "is-invalid";
 
   return (
     <section className="vx-panel">
       <div className="vx-panel-header">
         <div className="vx-panel-heading">
-          <h2 className="vx-panel-title">Command Validation</h2>
-          <span className="vx-tag vx-tag-warn">Demo Preview</span>
+          <h2 className="vx-panel-title">Command &amp; Intent</h2>
+          <span className="vx-tag vx-tag-purple">Deterministic Parser</span>
         </div>
         <span className={`vx-validation-badge ${badgeClass}`}>{evaluation.statusLabel}</span>
       </div>
 
       <div className="vx-validation-rows">
         <div className="vx-val-item">
-          <span className="vx-field-label">Recognised Command</span>
+          <span className="vx-field-label">Original Recognized Transcript</span>
           <p className="vx-val-value">
-            {evaluation.hasCommand ? `“${evaluation.commandText}”` : "Waiting for voice input..."}
+            {parsedCommand?.original_transcript
+              ? `“${parsedCommand.original_transcript}”`
+              : "Waiting for voice input..."}
           </p>
         </div>
+
+        {parsedCommand?.proposed_transcript && (
+          <div className="vx-val-item vx-correction-box">
+            <div className="vx-correction-head">
+              <span className="vx-field-label">Proposed Safe Correction</span>
+              {parsedCommand.confirmation_required && !correctionConfirmed && (
+                <button
+                  type="button"
+                  className="vx-confirm-btn"
+                  onClick={onConfirmCorrection}
+                >
+                  Confirm Interpretation
+                </button>
+              )}
+              {correctionConfirmed && <span className="vx-confirmed-pill">Confirmed</span>}
+            </div>
+            <p className="vx-val-value">&ldquo;{parsedCommand.proposed_transcript}&rdquo;</p>
+            {parsedCommand.corrections.map((c, i) => (
+              <p key={i} className="vx-val-reason">
+                {c.original_phrase} → {c.proposed_phrase} ({c.reason})
+              </p>
+            ))}
+          </div>
+        )}
+
+        {parsedCommand && parsedCommand.actions.length > 0 && (
+          <div className="vx-val-item">
+            <span className="vx-field-label">
+              Parsed Action(s) ({parsedCommand.status})
+            </span>
+            <div className="vx-actions-list">
+              {parsedCommand.actions.map((act, idx) => (
+                <div key={idx} className="vx-action-chip">
+                  <span>
+                    <strong>{act.action}</strong>
+                    {act.card ? ` • ${act.card}` : ""}
+                    {act.target_phrase ? ` → ${act.target_phrase}` : ""}
+                  </span>
+                  <span className="vx-action-conf">
+                    {act.target_type}/{act.target_side} ({Math.round(act.confidence * 100)}%)
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="vx-val-split">
           <div className="vx-val-item">
@@ -41,7 +99,7 @@ export function CommandValidationPanel({ evaluation }: CommandValidationPanelPro
         </div>
 
         <div className="vx-val-item vx-suggested-box">
-          <span className="vx-field-label">Suggested Action &amp; Explanation</span>
+          <span className="vx-field-label">Advisory Preview (Not Executed)</span>
           <p className="vx-val-suggested">{evaluation.suggestedAction}</p>
           <p className="vx-val-reason">{evaluation.reason}</p>
         </div>

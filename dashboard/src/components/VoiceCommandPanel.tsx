@@ -1,29 +1,45 @@
 import type {
   BackendStatus,
-  SpeechHealthResponse,
+  BenchmarkResponse,
+  SpeechEnginesResponse,
   VoiceCaptureState,
+  VoiceMode,
 } from "../types/dashboard";
 
 interface VoiceCommandPanelProps {
+  mode: VoiceMode;
   captureState: VoiceCaptureState;
   recognizedText: string;
   errorMessage: string | null;
   transcriptionDurationMs: number | null;
   audioDurationSeconds: number | null;
   backendStatus: BackendStatus;
-  speechHealth: SpeechHealthResponse | null;
+  enginesInfo: SpeechEnginesResponse | null;
+  expectedTranscript: string;
+  saveSampleLocally: boolean;
+  benchmarkResult: BenchmarkResponse | null;
+  onModeChange: (mode: VoiceMode) => void;
+  onExpectedTranscriptChange: (value: string) => void;
+  onSaveSampleChange: (checked: boolean) => void;
   onStartRecording: () => void;
   onStopRecording: () => void;
 }
 
 export function VoiceCommandPanel({
+  mode,
   captureState,
   recognizedText,
   errorMessage,
   transcriptionDurationMs,
   audioDurationSeconds,
   backendStatus,
-  speechHealth,
+  enginesInfo,
+  expectedTranscript,
+  saveSampleLocally,
+  benchmarkResult,
+  onModeChange,
+  onExpectedTranscriptChange,
+  onSaveSampleChange,
   onStartRecording,
   onStopRecording,
 }: VoiceCommandPanelProps) {
@@ -39,20 +55,6 @@ export function VoiceCommandPanel({
           ? "Error"
           : "Idle";
 
-  const engineBadge =
-    backendStatus !== "connected"
-      ? "Backend Offline"
-      : speechHealth?.status === "ready"
-        ? "Vosk Ready"
-        : speechHealth?.status === "model_missing"
-          ? "Model Missing"
-          : "Speech Check";
-
-  const engineClass =
-    backendStatus === "connected" && speechHealth?.status === "ready"
-      ? "vx-tag-cyan"
-      : "vx-tag-warn";
-
   const handleMicClick = () => {
     if (isProcessing) return;
     if (isListening) {
@@ -66,11 +68,79 @@ export function VoiceCommandPanel({
     <section className="vx-panel">
       <div className="vx-panel-header">
         <div className="vx-panel-heading">
-          <h2 className="vx-panel-title">Voice Command</h2>
-          <span className={`vx-tag ${engineClass}`}>{engineBadge}</span>
+          <h2 className="vx-panel-title">Voice &amp; Speech</h2>
+          <span className="vx-tag vx-tag-cyan">Offline STT</span>
         </div>
         <span className={`vx-state-chip state-${captureState}`}>{stateLabel}</span>
       </div>
+
+      <div className="vx-mode-tabs" role="tablist" aria-label="Voice mode">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "transcribe"}
+          className={`vx-mode-tab ${mode === "transcribe" ? "active" : ""}`}
+          onClick={() => onModeChange("transcribe")}
+          disabled={isListening || isProcessing}
+        >
+          Transcribe
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "benchmark"}
+          className={`vx-mode-tab ${mode === "benchmark" ? "active" : ""}`}
+          onClick={() => onModeChange("benchmark")}
+          disabled={isListening || isProcessing}
+        >
+          Benchmark (Vosk vs Whisper)
+        </button>
+      </div>
+
+      {backendStatus === "connected" && enginesInfo && (
+        <div className="vx-engines-bar">
+          {enginesInfo.engines.map((eng) => (
+            <span
+              key={eng.engine}
+              className={`vx-eng-pill ${eng.ready ? "is-ready" : "is-missing"}`}
+              title={eng.message}
+            >
+              {eng.engine}: {eng.ready ? "Ready" : eng.status.replace("_", " ")}
+            </span>
+          ))}
+          <span className="vx-hw-pill">
+            {enginesInfo.hardware.cuda_available
+              ? `CUDA (${enginesInfo.hardware.cuda_device_count})`
+              : `CPU ${enginesInfo.hardware.cpu_cores}c`}
+          </span>
+        </div>
+      )}
+
+      {mode === "benchmark" && (
+        <div className="vx-bench-inputs">
+          <label className="vx-field-label" htmlFor="vx-expected-input">
+            Expected Ground-Truth Transcript (Optional, for WER)
+          </label>
+          <input
+            id="vx-expected-input"
+            type="text"
+            className="vx-text-input"
+            placeholder="e.g., Play Fireball near the left bridge."
+            value={expectedTranscript}
+            onChange={(e) => onExpectedTranscriptChange(e.target.value)}
+            disabled={isListening || isProcessing}
+          />
+          <label className="vx-toggle vx-save-toggle">
+            <input
+              type="checkbox"
+              checked={saveSampleLocally}
+              onChange={(e) => onSaveSampleChange(e.target.checked)}
+              disabled={isListening || isProcessing}
+            />
+            <span>Save WAV + manifest locally (assets/audio/benchmark/)</span>
+          </label>
+        </div>
+      )}
 
       <div className="vx-mic-row">
         <button
@@ -79,13 +149,13 @@ export function VoiceCommandPanel({
           onClick={handleMicClick}
           disabled={isProcessing}
           aria-pressed={isListening}
-          aria-label={isListening ? "Stop recording and transcribe" : "Start microphone recording"}
+          aria-label={isListening ? "Stop recording" : "Start microphone recording"}
         >
           <span className="vx-mic-ring" aria-hidden="true" />
           <svg
             viewBox="0 0 24 24"
-            width="26"
-            height="26"
+            width="24"
+            height="24"
             fill="none"
             stroke="currentColor"
             strokeWidth="2"
@@ -105,52 +175,97 @@ export function VoiceCommandPanel({
             )}
           </svg>
           <span className="vx-mic-caption">
-            {isListening ? "Stop & Send" : isProcessing ? "Transcribing" : "Start Mic"}
+            {isListening
+              ? mode === "benchmark"
+                ? "Stop & Bench"
+                : "Stop & Send"
+              : isProcessing
+                ? "Running..."
+                : "Start Mic"}
           </span>
         </button>
 
         <div className="vx-transcript-box">
-          <span className="vx-field-label">Recognized Speech (Offline STT)</span>
+          <span className="vx-field-label">
+            {mode === "benchmark" ? "Vosk / Primary Raw Output" : "Original Recognized Transcript"}
+          </span>
           <p className={`vx-transcript-text ${!recognizedText ? "is-placeholder" : ""}`}>
             {isListening
-              ? "Recording microphone audio... click Stop & Send when finished."
+              ? "Recording 16 kHz WAV from microphone..."
               : isProcessing
-                ? "Running offline speech recognition..."
+                ? mode === "benchmark"
+                  ? "Running Vosk then faster-whisper sequentially..."
+                  : "Running offline speech recognition..."
                 : recognizedText
                   ? `"${recognizedText}"`
-                  : "Press Start Mic, speak a command, then press Stop & Send."}
+                  : "Press Start Mic, speak a command, then Stop."}
           </p>
         </div>
       </div>
 
-      {(transcriptionDurationMs !== null || audioDurationSeconds !== null) && (
-        <div className="vx-speech-meta">
-          <span>
-            Engine: <strong>{speechHealth?.engine ?? "vosk"}</strong>
-          </span>
-          {audioDurationSeconds !== null && (
+      {(transcriptionDurationMs !== null || audioDurationSeconds !== null) &&
+        mode === "transcribe" && (
+          <div className="vx-speech-meta">
             <span>
-              Clip: <strong>{audioDurationSeconds.toFixed(2)}s</strong>
+              Engine: <strong>vosk</strong>
             </span>
-          )}
-          {transcriptionDurationMs !== null && (
-            <span>
-              STT Latency: <strong>{transcriptionDurationMs.toFixed(0)} ms</strong>
-            </span>
-          )}
+            {audioDurationSeconds !== null && (
+              <span>
+                Clip: <strong>{audioDurationSeconds.toFixed(2)}s</strong>
+              </span>
+            )}
+            {transcriptionDurationMs !== null && (
+              <span>
+                Latency: <strong>{transcriptionDurationMs.toFixed(0)} ms</strong>
+              </span>
+            )}
+          </div>
+        )}
+
+      {mode === "benchmark" && benchmarkResult && (
+        <div className="vx-bench-results">
+          <div className="vx-bench-summary">
+            <span>{benchmarkResult.summary_note}</span>
+            {benchmarkResult.saved_sample_path && (
+              <span className="vx-saved-note">Saved: {benchmarkResult.saved_sample_path}</span>
+            )}
+          </div>
+
+          <div className="vx-bench-grid">
+            {benchmarkResult.results.map((item) => (
+              <div key={item.engine} className="vx-bench-card">
+                <div className="vx-bench-card-head">
+                  <strong>{item.engine}</strong>
+                  <span className="vx-bench-dev">
+                    {item.device} • {item.compute_type}
+                  </span>
+                </div>
+
+                {item.error_message ? (
+                  <p className="vx-bench-err">{item.error_message}</p>
+                ) : (
+                  <>
+                    <p className="vx-bench-text">
+                      {item.raw_transcript ? `"${item.raw_transcript}"` : "(no speech detected)"}
+                    </p>
+                    <div className="vx-bench-metrics">
+                      <span>Latency: {item.latency_ms.toFixed(0)} ms</span>
+                      {item.wer !== null && <span>WER: {(item.wer * 100).toFixed(1)}%</span>}
+                      {item.exact_match !== null && (
+                        <span>Exact: {item.exact_match ? "Yes" : "No"}</span>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
       {errorMessage && (
         <div className="vx-error-banner" role="alert">
           {errorMessage}
-        </div>
-      )}
-
-      {!errorMessage && backendStatus === "connected" && speechHealth?.status === "model_missing" && (
-        <div className="vx-info-banner">
-          Offline Vosk model not installed under <code>{speechHealth.model_path}</code>. See{" "}
-          <code>README.md</code> to download and extract a model before transcribing.
         </div>
       )}
     </section>

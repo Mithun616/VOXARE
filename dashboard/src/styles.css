@@ -758,6 +758,12 @@ body {
   border: 1px solid var(--border-subtle);
 }
 
+.vx-validation-badge.is-warn {
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+}
+
 .vx-validation-badge.is-valid {
   color: #a7f3d0;
   background: rgba(52, 211, 153, 0.14);
@@ -883,4 +889,228 @@ body {
 .vx-log-msg {
   color: var(--text-primary);
   line-height: 1.25;
+}
+
+/* Milestone 2B: Mode tabs, benchmark comparison, and safe correction UI */
+.vx-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.vx-mode-tab {
+  cursor: pointer;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  padding: 5px 8px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  transition: all 0.15s;
+}
+
+.vx-mode-tab.active {
+  color: #cffafe;
+  background: rgba(34, 211, 238, 0.14);
+  border-color: var(--accent-cyan);
+}
+
+.vx-mode-tab:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.vx-engines-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.vx-eng-pill,
+.vx-hw-pill {
+  font-size: 0.64rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+}
+
+.vx-eng-pill.is-ready {
+  color: #a7f3d0;
+  background: rgba(52, 211, 153, 0.12);
+  border-color: rgba(52, 211, 153, 0.4);
+}
+
+.vx-eng-pill.is-missing {
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.1);
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+.vx-hw-pill {
+  color: #e9d5ff;
+  background: rgba(168, 85, 247, 0.14);
+  border-color: var(--border-purple);
+}
+
+.vx-bench-inputs {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 8px 9px;
+  margin-bottom: 8px;
+}
+
+.vx-text-input {
+  width: 100%;
+  background: var(--bg-shell);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 0.74rem;
+  margin-bottom: 6px;
+}
+
+.vx-text-input:focus {
+  outline: none;
+  border-color: var(--accent-cyan);
+}
+
+.vx-save-toggle {
+  font-size: 0.69rem;
+  color: var(--text-secondary);
+}
+
+.vx-bench-results {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.vx-bench-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.7rem;
+  color: #cffafe;
+  background: rgba(34, 211, 238, 0.08);
+  border: 1px solid var(--border-cyan);
+  border-radius: 7px;
+  padding: 6px 8px;
+}
+
+.vx-saved-note {
+  font-size: 0.65rem;
+  color: var(--text-secondary);
+}
+
+.vx-bench-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.vx-bench-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 7px 8px;
+}
+
+.vx-bench-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 4px;
+  font-size: 0.73rem;
+}
+
+.vx-bench-dev {
+  font-size: 0.62rem;
+  color: var(--text-secondary);
+}
+
+.vx-bench-text {
+  margin: 0 0 5px;
+  font-size: 0.73rem;
+  color: var(--text-primary);
+  line-height: 1.3;
+}
+
+.vx-bench-err {
+  margin: 0;
+  font-size: 0.68rem;
+  color: #fde68a;
+  line-height: 1.3;
+}
+
+.vx-bench-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.64rem;
+  color: var(--accent-cyan);
+}
+
+.vx-correction-box {
+  border-color: rgba(251, 191, 36, 0.4);
+  background: rgba(251, 191, 36, 0.06);
+}
+
+.vx-correction-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.vx-confirm-btn {
+  cursor: pointer;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: #06080f;
+  background: var(--accent-amber);
+  border: none;
+  border-radius: 5px;
+  padding: 3px 7px;
+}
+
+.vx-confirmed-pill {
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: #a7f3d0;
+  background: rgba(52, 211, 153, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  border-radius: 999px;
+  padding: 2px 7px;
+}
+
+.vx-actions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vx-action-chip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--bg-shell);
+  border: 1px solid var(--border-subtle);
+}
+
+.vx-action-conf {
+  font-size: 0.64rem;
+  color: var(--accent-purple);
+  white-space: nowrap;
 }

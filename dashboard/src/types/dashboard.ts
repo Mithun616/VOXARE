@@ -2,6 +2,8 @@ export type BackendStatus = "checking" | "connected" | "disconnected";
 
 export type VoiceCaptureState = "idle" | "listening" | "processing" | "error";
 
+export type VoiceMode = "transcribe" | "benchmark";
+
 export type SpeechEngineStatus = "ready" | "model_missing" | "engine_unavailable" | "unknown";
 
 export interface HealthResponse {
@@ -19,6 +21,29 @@ export interface SpeechHealthResponse {
   message: string;
 }
 
+export interface HardwareInfo {
+  cpu: string;
+  cpu_cores: number;
+  cuda_available: boolean;
+  cuda_device_count: number;
+}
+
+export interface EngineSummary {
+  engine: string;
+  status: SpeechEngineStatus;
+  model_name: string;
+  device: string;
+  compute_type: string;
+  ready: boolean;
+  model_load_ms: number | null;
+  message: string;
+}
+
+export interface SpeechEnginesResponse {
+  hardware: HardwareInfo;
+  engines: EngineSummary[];
+}
+
 export interface TranscriptionResponse {
   status:
     | "success"
@@ -31,6 +56,58 @@ export interface TranscriptionResponse {
   engine: string;
   duration_ms: number;
   audio_duration_seconds: number;
+  message: string;
+}
+
+export interface EngineBenchmarkResult {
+  engine: string;
+  status: TranscriptionResponse["status"];
+  raw_transcript: string;
+  normalized_transcript: string;
+  wer: number | null;
+  exact_match: boolean | null;
+  card_match: boolean | null;
+  location_match: boolean | null;
+  latency_ms: number;
+  model_load_ms: number | null;
+  device: string;
+  compute_type: string;
+  error_message: string | null;
+}
+
+export interface BenchmarkResponse {
+  expected_transcript: string;
+  audio_duration_seconds: number;
+  saved_sample_path: string | null;
+  hardware: HardwareInfo;
+  results: EngineBenchmarkResult[];
+  summary_note: string;
+}
+
+export interface ParsedAction {
+  action: "deploy" | "save_elixir" | "unknown";
+  card: string | null;
+  target_type: "bridge" | "lane" | "tower" | "middle" | "unknown";
+  target_side: "left" | "right" | "center" | "unknown";
+  target_phrase: string | null;
+  confidence: number;
+  notes: string;
+}
+
+export interface TranscriptCorrection {
+  original_phrase: string;
+  proposed_phrase: string;
+  reason: string;
+  ambiguous: boolean;
+}
+
+export interface CommandParseResponse {
+  original_transcript: string;
+  proposed_transcript: string | null;
+  actions: ParsedAction[];
+  corrections: TranscriptCorrection[];
+  confirmation_required: boolean;
+  status: "parsed" | "needs_confirmation" | "ambiguous" | "unrecognized";
   message: string;
 }
 
@@ -71,7 +148,7 @@ export interface ValidationEvaluation {
   targetLabel: string;
   hasCommand: boolean;
   isValid: boolean;
-  statusLabel: "WAITING" | "VALID (DEMO PREVIEW)" | "INVALID (DEMO PREVIEW)";
+  statusLabel: "WAITING" | "VALID (ADVISORY)" | "NEEDS CONFIRMATION" | "INVALID (ADVISORY)";
   reason: string;
   suggestedAction: string;
 }
