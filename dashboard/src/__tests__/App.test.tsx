@@ -1003,4 +1003,214 @@ describe("VOXARE Companion Dashboard", () => {
     expect(screen.queryByRole("button", { name: /Confirm & Execute/i })).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Confirmed command/i)).not.toBeInTheDocument();
   });
+
+  it("supports keyboard-reachable Confirm, Edit, Repeat, Reject, and explicit alternative picking with stage latency", async () => {
+    interface FakeRecInst {
+      lang: string;
+      onresult: ((e: unknown) => void) | null;
+      onerror: ((e: unknown) => void) | null;
+      onend: (() => void) | null;
+    }
+    const instRef: { current: FakeRecInst | null } = { current: null };
+
+    class MultiAltWebSpeech {
+      lang = "en-IN";
+      interimResults = true;
+      continuous = true;
+      maxAlternatives = 3;
+      onresult: ((e: unknown) => void) | null = null;
+      onerror: ((e: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      start() {
+        instRef.current = this;
+      }
+      stop() {
+        this.onend?.();
+      }
+      abort() {}
+    }
+    vi.stubGlobal("SpeechRecognition", MultiAltWebSpeech);
+
+    const executedTranscripts: string[] = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/health") || url.endsWith("/api/speech/engines") || url.endsWith("/api/arena/state")) {
+        return createMockFetch({ arenaElixir: 8 })(input);
+      }
+      if (url.endsWith("/api/commands/parse")) {
+        const payload = JSON.parse(String(init?.body ?? "{}")) as { transcript: string };
+        const txt = payload.transcript;
+        if (txt.toLowerCase().includes("left lane") && txt.toLowerCase().includes("fireball")) {
+          return new Response(
+            JSON.stringify({
+              original_transcript: txt,
+              proposed_transcript: null,
+              suggested_interpretation: null,
+              actions: [
+                {
+                  action: "deploy",
+                  card: "Fireball",
+                  target_type: "lane",
+                  target_side: "left",
+                  target_phrase: "left lane",
+                  confidence: 0.93,
+                  notes: "complete",
+                },
+              ],
+              corrections: [],
+              asr_confidence: 0.9,
+              confirmation_required: false,
+              executable: true,
+              status: "parsed",
+              message: "Parsed 1 command.",
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            original_transcript: txt,
+            proposed_transcript: null,
+            suggested_interpretation: "Play Fireball",
+            actions: [
+              {
+                action: "deploy",
+                card: "Fireball",
+                target_type: "unknown",
+                target_side: "unknown",
+                target_phrase: null,
+                confidence: 0.55,
+                notes: "missing lane",
+              },
+            ],
+            corrections: [],
+            asr_confidence: 0.72,
+            confirmation_required: true,
+            executable: false,
+            status: "ambiguous",
+            message: "Missing lane; pick alternative, edit, or repeat.",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/pipeline/execute")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { transcript: string };
+        executedTranscripts.push(body.transcript);
+        return new Response(
+          JSON.stringify({
+            execution_mode: "mock_arena",
+            executed: true,
+            blocked_by_safety_policy: false,
+            decision: {
+              valid: true,
+              execution_mode: "mock_arena",
+              stale_state: false,
+              confirmation_required: false,
+              overall_reason: "Validated Fireball at left lane",
+              action_details: [],
+              projected_elixir: 4,
+            },
+            records: [
+              {
+                action_id: 1,
+                timestamp_utc: "2026-12-05T00:00:00Z",
+                mode: "mock_arena",
+                card: "Fireball",
+                card_cost: 4,
+                target_type: "lane",
+                target_side: "left",
+                status: "executed_mock",
+                message: "Executed Fireball",
+              },
+            ],
+            arena_state: {
+              hand: ["Arrows", "Giant", "Minions", "Musketeer"],
+              next_card: "Knight",
+              deck_cycle: ["Valkyrie", "Archers", "Fireball"],
+              elixir: 4,
+              max_elixir: 10,
+              enemy_left_princess_down: false,
+              enemy_right_princess_down: true,
+              updated_at_ms: Date.now(),
+              action_history: [],
+            },
+            stage_latency_ms: { parse_ms: 1.4, validate_ms: 0.8, execute_ms: 0.5, total_ms: 2.7 },
+            message: "Executed 1 action inside Mock Arena",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByText("8/10")).toBeInTheDocument());
+
+    // Capture Web Speech utterance with an unclear top transcript and a valid alternative
+    fireEvent.click(screen.getByRole("button", { name: /Start microphone recording/i }));
+    instRef.current?.onresult?.({
+      resultIndex: 0,
+      results: [
+        {
+          isFinal: true,
+          length: 2,
+          0: { transcript: "Modi Fireball", confidence: 0.72 },
+          1: { transcript: "Play Fireball on the left lane", confidence: 0.68 },
+        },
+      ],
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Stop recording/i }));
+
+    // Top alternative is shown cleanly and NEVER auto-selected or auto-executed
+    const altBtn = await screen.findByRole("button", {
+      name: /Use alternative: Play Fireball on the left lane/i,
+    });
+    expect(altBtn).toBeInTheDocument();
+    expect(executedTranscripts).toHaveLength(0);
+
+    // Repeat clears suggestion without executing
+    fireEvent.click(screen.getByRole("button", { name: /^Repeat$/i }));
+    expect(screen.getByText(/Command cleared\. Press Speak to repeat your voice command\./i)).toBeInTheDocument();
+    expect(executedTranscripts).toHaveLength(0);
+
+    // Re-run and pick the explicit alternative -> requires user Confirm & Execute
+    fireEvent.click(screen.getByRole("button", { name: /Start microphone recording/i }));
+    instRef.current?.onresult?.({
+      resultIndex: 0,
+      results: [
+        {
+          isFinal: true,
+          length: 2,
+          0: { transcript: "Modi Fireball", confidence: 0.72 },
+          1: { transcript: "Play Fireball on the left lane", confidence: 0.68 },
+        },
+      ],
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Stop recording/i }));
+
+    const altBtn2 = await screen.findByRole("button", {
+      name: /Use alternative: Play Fireball on the left lane/i,
+    });
+    fireEvent.click(altBtn2);
+
+    // Now test Edit flow -> cancel -> then Confirm & Execute
+    const editBtn = await screen.findByRole("button", { name: /^Edit$/i });
+    fireEvent.click(editBtn);
+    const editInput = screen.getByLabelText(/Edit Command/i);
+    fireEvent.change(editInput, { target: { value: "Play Fireball on the left lane." } });
+    fireEvent.click(screen.getByRole("button", { name: /Apply Edit/i }));
+
+    const confirmBtn = await screen.findByRole("button", { name: /Confirm & Execute/i });
+    expect(executedTranscripts).toHaveLength(0);
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(executedTranscripts).toEqual(["Play Fireball on the left lane."]);
+    });
+    expect(screen.getByLabelText(/Confirmed command/i)).toHaveTextContent(
+      /Play Fireball on the left lane\./i
+    );
+    expect(screen.getByLabelText(/Per-stage pipeline latency/i)).toHaveTextContent(/Validate & Arena: 1\.3 ms/i);
+  });
 });

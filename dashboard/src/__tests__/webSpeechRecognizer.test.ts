@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BiasingStatus } from "../types/dashboard";
 import {
   WebSpeechSession,
+  checkOnDeviceLanguageAvailability,
   isContextualBiasingSupported,
+  isProcessLocallySupported,
   mapWebSpeechError,
 } from "../utils/webSpeechRecognizer";
 
-describe("WebSpeechSession & Contextual Biasing", () => {
+describe("WebSpeechSession & On-Device Contextual Biasing", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
@@ -14,7 +17,126 @@ describe("WebSpeechSession & Contextual Biasing", () => {
     vi.unstubAllGlobals();
   });
 
-  it("gracefully falls back when SpeechRecognition.phrases biasing is unsupported", () => {
+  it("activates SpeechRecognition.phrases ONLY when processLocally is true in on-device mode", () => {
+    class FakePhrase {
+      phrase: string;
+      boost?: number;
+      constructor(phrase: string, boost?: number) {
+        this.phrase = phrase;
+        this.boost = boost;
+      }
+    }
+    let capturedProcessLocally: boolean | undefined;
+    let capturedPhrases: unknown = null;
+
+    class OnDeviceBiasingRecognition {
+      lang = "en-US";
+      interimResults = false;
+      continuous = false;
+      maxAlternatives = 1;
+      processLocally = false;
+      phrases: unknown[] = [];
+      onresult: ((e: unknown) => void) | null = null;
+      onerror: ((e: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      start() {
+        capturedProcessLocally = this.processLocally;
+        capturedPhrases = this.phrases;
+        this.onresult?.({
+          resultIndex: 0,
+          results: [{ isFinal: true, 0: { transcript: "Deploy Giant at the right bridge", confidence: 0.87 } }],
+        });
+        this.onend?.();
+      }
+      stop() {}
+      abort() {}
+    }
+
+    vi.stubGlobal("SpeechRecognition", OnDeviceBiasingRecognition);
+    vi.stubGlobal("SpeechRecognitionPhrase", FakePhrase);
+    expect(isProcessLocallySupported()).toBe(true);
+    expect(isContextualBiasingSupported()).toBe(true);
+
+    const session = new WebSpeechSession();
+    let capturedStatus: BiasingStatus | null = null;
+    let capturedBiasing = false;
+    session.start({
+      lang: "en-IN",
+      mode: "on-device-preferred",
+      onInterim: () => {},
+      onComplete: (outcome) => {
+        capturedStatus = outcome.biasingStatus;
+        capturedBiasing = outcome.biasingApplied;
+      },
+      onError: () => {},
+    });
+
+    expect(capturedProcessLocally).toBe(true);
+    expect(capturedBiasing).toBe(true);
+    expect(capturedStatus).toBe("on-device-biasing-active");
+    expect(Array.isArray(capturedPhrases)).toBe(true);
+    expect((capturedPhrases as FakePhrase[]).some((p) => p.phrase === "Hog Rider")).toBe(true);
+  });
+
+  it("keeps biasing inactive and skips phrases when server-default mode is selected", () => {
+    class FakePhrase {
+      phrase: string;
+      boost?: number;
+      constructor(phrase: string, boost?: number) {
+        this.phrase = phrase;
+        this.boost = boost;
+      }
+    }
+    let capturedProcessLocally: boolean | undefined;
+    let capturedPhrasesLen = -1;
+
+    class ServerCapableRecognition {
+      lang = "en-US";
+      interimResults = false;
+      continuous = false;
+      maxAlternatives = 1;
+      processLocally = false;
+      phrases: unknown[] = [];
+      onresult: ((e: unknown) => void) | null = null;
+      onerror: ((e: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      start() {
+        capturedProcessLocally = this.processLocally;
+        capturedPhrasesLen = this.phrases.length;
+        this.onresult?.({
+          resultIndex: 0,
+          results: [{ isFinal: true, 0: { transcript: "Play Fireball on the left lane", confidence: 0.84 } }],
+        });
+        this.onend?.();
+      }
+      stop() {}
+      abort() {}
+    }
+
+    vi.stubGlobal("SpeechRecognition", ServerCapableRecognition);
+    vi.stubGlobal("SpeechRecognitionPhrase", FakePhrase);
+
+    const session = new WebSpeechSession();
+    let capturedStatus: BiasingStatus | null = null;
+    let capturedBiasing = true;
+    session.start({
+      lang: "en-IN",
+      mode: "server-default",
+      onInterim: () => {},
+      onComplete: (outcome) => {
+        capturedStatus = outcome.biasingStatus;
+        capturedBiasing = outcome.biasingApplied;
+      },
+      onError: () => {},
+    });
+
+    expect(capturedProcessLocally).toBe(false);
+    expect(capturedPhrasesLen).toBe(0);
+    expect(capturedBiasing).toBe(false);
+    expect(capturedStatus).toBe("server-biasing-inactive");
+  });
+
+  it("gracefully falls back and reports unsupported when phrases and processLocally are absent", () => {
     class MinimalSpeechRecognition {
       lang = "en-US";
       interimResults = false;
@@ -35,12 +157,19 @@ describe("WebSpeechSession & Contextual Biasing", () => {
     }
 
     vi.stubGlobal("SpeechRecognition", MinimalSpeechRecognition);
+    expect(isProcessLocallySupported()).toBe(false);
     expect(isContextualBiasingSupported()).toBe(false);
 
     const session = new WebSpeechSession();
-    const outcomes: Array<{ transcript: string; confidence: number | null; biasingApplied: boolean }> = [];
+    const outcomes: Array<{
+      transcript: string;
+      confidence: number | null;
+      biasingApplied: boolean;
+      biasingStatus: BiasingStatus;
+    }> = [];
     session.start({
       lang: "en-IN",
+      mode: "on-device-preferred",
       onInterim: () => {},
       onComplete: (outcome) => outcomes.push(outcome),
       onError: () => {
@@ -52,9 +181,57 @@ describe("WebSpeechSession & Contextual Biasing", () => {
     expect(outcomes[0].transcript).toBe("Play Fireball on the left lane");
     expect(outcomes[0].confidence).toBeNull();
     expect(outcomes[0].biasingApplied).toBe(false);
+    expect(outcomes[0].biasingStatus).toBe("unsupported");
   });
 
-  it("configures SpeechRecognitionPhrase contextual biasing when supported", () => {
+  it("reports language-not-supported and refuses claiming biasing active when on-device language pack is unavailable", async () => {
+    class UnavailablePackRecognition {
+      static available = vi.fn(async () => "unavailable");
+      lang = "en-IN";
+      interimResults = false;
+      continuous = false;
+      maxAlternatives = 1;
+      processLocally = false;
+      phrases: unknown[] = [];
+      onresult: ((e: unknown) => void) | null = null;
+      onerror: ((e: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      start() {
+        throw new Error("Should not start when pack unavailable");
+      }
+      stop() {}
+      abort() {}
+    }
+
+    vi.stubGlobal("SpeechRecognition", UnavailablePackRecognition);
+    expect(await checkOnDeviceLanguageAvailability("en-IN")).toBe("unavailable");
+
+    const session = new WebSpeechSession();
+    let errorCode = "";
+    let resolvedStatus: BiasingStatus | null = null;
+    await new Promise<void>((resolve) => {
+      session.start({
+        lang: "en-IN",
+        mode: "on-device-preferred",
+        onBiasingResolved: (st) => {
+          resolvedStatus = st;
+        },
+        onInterim: () => {},
+        onComplete: () => {
+          throw new Error("Should not complete without language pack");
+        },
+        onError: (code) => {
+          errorCode = code;
+          resolve();
+        },
+      });
+    });
+
+    expect(errorCode).toBe("language-not-supported");
+    expect(resolvedStatus).toBe("unsupported");
+  });
+
+  it("never fabricates a transcript from phrase hints when speech is silent", () => {
     class FakePhrase {
       phrase: string;
       boost?: number;
@@ -63,50 +240,46 @@ describe("WebSpeechSession & Contextual Biasing", () => {
         this.boost = boost;
       }
     }
-    let capturedPhrases: unknown = null;
 
-    class BiasingSpeechRecognition {
-      lang = "en-US";
-      interimResults = false;
-      continuous = false;
-      maxAlternatives = 1;
+    class SilentOnDeviceRecognition {
+      lang = "en-IN";
+      interimResults = true;
+      continuous = true;
+      maxAlternatives = 3;
+      processLocally = false;
       phrases: unknown[] = [];
       onresult: ((e: unknown) => void) | null = null;
       onerror: ((e: unknown) => void) | null = null;
       onend: (() => void) | null = null;
       start() {
-        capturedPhrases = this.phrases;
-        this.onresult?.({
-          resultIndex: 0,
-          results: [{ isFinal: true, 0: { transcript: "Deploy Giant at the right bridge", confidence: 0.87 } }],
-        });
+        // Phrases are loaded, but user said nothing.
+        this.onerror?.({ error: "no-speech" });
         this.onend?.();
       }
       stop() {}
       abort() {}
     }
 
-    vi.stubGlobal("SpeechRecognition", BiasingSpeechRecognition);
+    vi.stubGlobal("SpeechRecognition", SilentOnDeviceRecognition);
     vi.stubGlobal("SpeechRecognitionPhrase", FakePhrase);
-    expect(isContextualBiasingSupported()).toBe(true);
 
     const session = new WebSpeechSession();
-    let capturedBiasing = false;
-    let capturedConf: number | null = null;
+    let errorReceived = "";
+    let completed = false;
     session.start({
       lang: "en-IN",
+      mode: "on-device-preferred",
       onInterim: () => {},
-      onComplete: (outcome) => {
-        capturedBiasing = outcome.biasingApplied;
-        capturedConf = outcome.confidence;
+      onComplete: () => {
+        completed = true;
       },
-      onError: () => {},
+      onError: (code) => {
+        errorReceived = code;
+      },
     });
 
-    expect(capturedBiasing).toBe(true);
-    expect(Array.isArray(capturedPhrases)).toBe(true);
-    expect((capturedPhrases as FakePhrase[]).some((p) => p.phrase === "Hog Rider")).toBe(true);
-    expect(capturedConf).toBe(0.87);
+    expect(completed).toBe(false);
+    expect(errorReceived).toBe("no-speech");
   });
 
   it("deduplicates duplicate consecutive final segments, keeps interim separate, and captures alternatives", () => {
@@ -119,7 +292,6 @@ describe("WebSpeechSession & Contextual Biasing", () => {
       onerror: ((e: unknown) => void) | null = null;
       onend: (() => void) | null = null;
       start() {
-        // First interim + finalized result with duplicate segment delivered across cumulative event
         this.onresult?.({
           resultIndex: 0,
           results: [
@@ -181,7 +353,6 @@ describe("WebSpeechSession & Contextual Biasing", () => {
           resultIndex: 0,
           results: [{ isFinal: true, 0: { transcript: "Use Arrows on the right lane", confidence: 0.9 } }],
         });
-        // Simulated trailing browser silence/abort error right after final speech
         this.onerror?.({ error: "no-speech" });
         this.onend?.();
       }

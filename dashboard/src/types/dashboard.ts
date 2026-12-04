@@ -17,6 +17,20 @@ export type TranscribeEngineChoice = "auto" | "faster-whisper" | "vosk" | "web-s
 
 export type SpeechLocaleChoice = "en-US" | "en-IN";
 
+export type SpeechRecognitionMode = "on-device-preferred" | "server-default";
+
+export type BiasingStatus =
+  | "on-device-biasing-active"
+  | "server-biasing-inactive"
+  | "unsupported";
+
+export type LanguagePackStatus =
+  | "available"
+  | "downloadable"
+  | "downloading"
+  | "unavailable"
+  | "unsupported";
+
 export type ExecutionMode = "mock_arena" | "advisory_only";
 
 export type SpeechEngineStatus = "ready" | "model_missing" | "engine_unavailable" | "unknown";
@@ -232,6 +246,13 @@ export interface MockArenaState {
   action_history: ArenaActionRecord[];
 }
 
+export interface StageLatencyMetrics {
+  parse_ms: number;
+  validate_ms: number;
+  execute_ms: number;
+  total_ms: number;
+}
+
 export interface ExecutionOutcome {
   execution_mode: ExecutionMode;
   executed: boolean;
@@ -239,6 +260,7 @@ export interface ExecutionOutcome {
   decision: DecisionResult;
   records: ArenaActionRecord[];
   arena_state: MockArenaState | null;
+  stage_latency_ms?: StageLatencyMetrics | null;
   message: string;
 }
 

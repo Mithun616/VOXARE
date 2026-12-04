@@ -120,3 +120,43 @@ def test_command_parser_unexpected_error_returns_structured_json(monkeypatch) ->
     body = resp.json()
     assert body["error_code"] == "command_parser_failed"
     assert "secret-internal-trace" not in body["detail"]
+
+
+def test_pipeline_execute_reports_stage_latency_metrics() -> None:
+    """POST /api/pipeline/execute reports parse, validate, execute, and total stage latencies."""
+    client = TestClient(app)
+    client.post("/api/arena/reset", json={})
+
+    resp = client.post(
+        "/api/pipeline/execute",
+        json={
+            "transcript": "Deploy Giant at the left bridge",
+            "asr_confidence": 0.9,
+            "execution_mode": "mock_arena",
+            "confirm_proposed": True,
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["executed"] is True
+    latency = body["stage_latency_ms"]
+    assert latency is not None
+    assert latency["parse_ms"] >= 0.0
+    assert latency["validate_ms"] >= 0.0
+    assert latency["execute_ms"] >= 0.0
+    assert latency["total_ms"] >= latency["parse_ms"]
+
+    # Advisory mode must never execute
+    resp_adv = client.post(
+        "/api/pipeline/execute",
+        json={
+            "transcript": "Deploy Giant at the left bridge",
+            "asr_confidence": 0.9,
+            "execution_mode": "advisory_only",
+            "confirm_proposed": False,
+        },
+    )
+    assert resp_adv.status_code == 200
+    adv_body = resp_adv.json()
+    assert adv_body["executed"] is False
+    assert adv_body["stage_latency_ms"]["execute_ms"] == 0.0

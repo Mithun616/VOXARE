@@ -17,15 +17,18 @@ import type {
   ArenaSurface,
   BackendStatus,
   BenchmarkResponse,
+  BiasingStatus,
   CommandParseResponse,
   ExecutionMode,
   ExecutionOutcome,
   HealthResponse,
   HumanEvalLocaleRun,
+  LanguagePackStatus,
   MockArenaState,
   ParserErrorInfo,
   SpeechEnginesResponse,
   SpeechLocaleChoice,
+  SpeechRecognitionMode,
   TranscribeEngineChoice,
   TranscriptionResponse,
   VoiceCaptureState,
@@ -39,7 +42,10 @@ import {
 } from "./utils/audioRecorder";
 import {
   WebSpeechSession,
+  checkOnDeviceLanguageAvailability,
+  installOnDeviceLanguagePack,
   isContextualBiasingSupported,
+  isProcessLocallySupported,
   isWebSpeechSupported,
 } from "./utils/webSpeechRecognizer";
 
@@ -74,12 +80,29 @@ export function App() {
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>(SAMPLE_SCENARIOS[0].id);
   const [showRegionOverlays, setShowRegionOverlays] = useState<boolean>(true);
   const webSpeechSupported = useMemo(() => isWebSpeechSupported(), []);
-  const biasingSupported = useMemo(() => isContextualBiasingSupported(), []);
-  const [biasingApplied, setBiasingApplied] = useState<boolean | null>(null);
+  const supportsOnDeviceBiasing = useMemo(
+    () => isProcessLocallySupported() && isContextualBiasingSupported(),
+    []
+  );
   const [engineChoice, setEngineChoice] = useState<TranscribeEngineChoice>(() =>
     webSpeechSupported ? "web-speech" : "auto"
   );
   const [speechLocale, setSpeechLocale] = useState<SpeechLocaleChoice>("en-IN");
+  const [speechMode, setSpeechMode] = useState<SpeechRecognitionMode>(() =>
+    supportsOnDeviceBiasing ? "on-device-preferred" : "server-default"
+  );
+  const [biasingStatus, setBiasingStatus] = useState<BiasingStatus>(() =>
+    !webSpeechSupported
+      ? "unsupported"
+      : supportsOnDeviceBiasing
+        ? "server-biasing-inactive"
+        : isContextualBiasingSupported()
+          ? "server-biasing-inactive"
+          : "unsupported"
+  );
+  const [languagePackStatus, setLanguagePackStatus] =
+    useState<LanguagePackStatus>("unsupported");
+  const [installingPack, setInstallingPack] = useState<boolean>(false);
 
   const [availableMics, setAvailableMics] = useState<AudioInputDeviceOption[]>([]);
   const [selectedMicId, setSelectedMicId] = useState<string>("");
@@ -99,6 +122,8 @@ export function App() {
   const [parsedCommand, setParsedCommand] = useState<CommandParseResponse | null>(null);
   const [confirmedCommand, setConfirmedCommand] = useState<string | null>(null);
   const [correctionConfirmed, setCorrectionConfirmed] = useState<boolean>(false);
+  const [recoveryAnnouncement, setRecoveryAnnouncement] = useState<string | null>(null);
+  const [parseLatencyMs, setParseLatencyMs] = useState<number | null>(null);
 
   const [expectedTranscript, setExpectedTranscript] = useState<string>("");
   const [saveSampleLocally, setSaveSampleLocally] = useState<boolean>(false);
@@ -159,6 +184,17 @@ export function App() {
     const mics = await listMicrophoneDevices();
     setAvailableMics(mics);
   }, []);
+
+  const refreshLanguagePackStatus = useCallback(async (locale: SpeechLocaleChoice) => {
+    const status = await checkOnDeviceLanguageAvailability(locale);
+    setLanguagePackStatus(status);
+  }, []);
+
+  useEffect(() => {
+    if (engineChoice === "web-speech") {
+      void refreshLanguagePackStatus(speechLocale);
+    }
+  }, [engineChoice, speechLocale, refreshLanguagePackStatus]);
 
   const checkBackendHealth = useCallback(
     async (logResult = false) => {
@@ -345,8 +381,10 @@ export function App() {
       setPipelineError(null);
       setParserError(null);
       setConfirmedCommand(null);
+      setRecoveryAnnouncement(null);
 
       const boundedTranscript = transcript.trim().slice(0, 500);
+      const tParseStart = performance.now();
 
       let res: Response;
       try {
@@ -381,6 +419,7 @@ export function App() {
       }
 
       const parsed = (await res.json()) as CommandParseResponse;
+      setParseLatencyMs(Number((performance.now() - tParseStart).toFixed(1)));
       setParsedCommand(parsed);
       setCorrectionConfirmed(false);
 
@@ -404,11 +443,11 @@ export function App() {
       setExecutionOutcome(null);
       setCorrectionConfirmed(false);
       setConfirmedCommand(null);
+      setParseLatencyMs(null);
       setParserError({
         friendly: "Couldn't understand this command. Please try again.",
         technical,
       });
-      // Keep captureState "idle" because microphone/speech capture succeeded cleanly.
       setCaptureState("idle");
       appendEvent("validation", `Parser error (transcript kept): ${technical}`);
     },
@@ -455,17 +494,56 @@ export function App() {
     );
   };
 
+  const handleSpeechModeChange = (nextMode: SpeechRecognitionMode) => {
+    if (captureState === "listening" || captureState === "processing") return;
+    setSpeechMode(nextMode);
+    setBiasingStatus(
+      !webSpeechSupported
+        ? "unsupported"
+        : nextMode === "server-default"
+          ? "server-biasing-inactive"
+          : isContextualBiasingSupported() && isProcessLocallySupported()
+            ? "server-biasing-inactive"
+            : "unsupported"
+    );
+  };
+
+  const handleInstallLanguagePack = async () => {
+    if (installingPack || captureState === "listening" || captureState === "processing") return;
+    setInstallingPack(true);
+    try {
+      const ok = await installOnDeviceLanguagePack(speechLocale);
+      await refreshLanguagePackStatus(speechLocale);
+      appendEvent(
+        "system",
+        ok
+          ? `On-device language pack installed for ${speechLocale}.`
+          : `Could not install on-device language pack for ${speechLocale}.`
+      );
+    } finally {
+      setInstallingPack(false);
+    }
+  };
+
   const startWebSpeechCapture = (
     lockedLocale: SpeechLocaleChoice,
+    lockedMode: SpeechRecognitionMode,
     recordHumanEval = false
   ) => {
     const ws = new WebSpeechSession();
     webSpeechRef.current = ws;
     setCaptureState("listening");
-    appendEvent("voice", `Web Speech API started (${lockedLocale}, online)...`);
+    appendEvent("voice", `Web Speech API started (${lockedLocale}, mode=${lockedMode})...`);
 
     ws.start({
       lang: lockedLocale,
+      mode: lockedMode,
+      onBiasingResolved: (resolvedStatus, packStatus) => {
+        setBiasingStatus(resolvedStatus);
+        if (packStatus !== "unsupported") {
+          setLanguagePackStatus(packStatus);
+        }
+      },
       onInterim: (text) => setInterimText(text),
       onComplete: async (outcome) => {
         webSpeechRef.current = null;
@@ -475,7 +553,7 @@ export function App() {
         setAudioDurationSeconds(Number((outcome.durationMs / 1000).toFixed(2)));
         setAsrConfidence(outcome.confidence);
         setAlternatives(outcome.alternatives);
-        setBiasingApplied(outcome.biasingApplied);
+        setBiasingStatus(outcome.biasingStatus);
 
         if (recordHumanEval) {
           setHumanEvalRuns((prev) => [
@@ -555,6 +633,7 @@ export function App() {
     if (captureState === "listening" || captureState === "processing") return;
     setVoiceError(null);
     setParserError(null);
+    setRecoveryAnnouncement(null);
     setCanFallbackOffline(false);
     setInterimText("");
     setAlternatives([]);
@@ -564,7 +643,7 @@ export function App() {
     setWaveformLevels([]);
 
     if (voiceMode === "transcribe" && engineChoice === "web-speech") {
-      startWebSpeechCapture(speechLocale, false);
+      startWebSpeechCapture(speechLocale, speechMode, false);
       return;
     }
 
@@ -592,7 +671,7 @@ export function App() {
     setCanFallbackOffline(false);
     setInterimText("");
     setAlternatives([]);
-    startWebSpeechCapture(locale, true);
+    startWebSpeechCapture(locale, speechMode, true);
   };
 
   const handleStopRecording = async () => {
@@ -659,7 +738,6 @@ export function App() {
         setActiveEngineName(primaryHit?.engine ?? null);
         setRecognizedText(rawText);
         setAlternatives([]);
-        setBiasingApplied(null);
         setAsrConfidence(conf);
         setTranscriptionDurationMs(primaryHit?.latency_ms ?? null);
 
@@ -705,7 +783,6 @@ export function App() {
       setTranscriptionDurationMs(payload.duration_ms);
       setAsrConfidence(payload.confidence ?? null);
       setAlternatives([]);
-      setBiasingApplied(null);
 
       if (!response.ok) {
         setCaptureState("error");
@@ -772,6 +849,7 @@ export function App() {
       parsedCommand?.original_transcript ??
       null;
     setConfirmedCommand(chosen);
+    setRecoveryAnnouncement(`Confirmed command: ${chosen ?? ""}`);
     appendEvent("validation", `User confirmed command: "${chosen ?? ""}".`);
     if (parsedCommand?.original_transcript) {
       void executeThroughPipeline(
@@ -780,6 +858,55 @@ export function App() {
         true
       );
     }
+  };
+
+  const handleApplyEdit = async (editedTranscript: string) => {
+    const cleaned = editedTranscript.trim();
+    if (!cleaned) return;
+    setRecognizedText(cleaned);
+    setRecoveryAnnouncement(`Applied edited transcript "${cleaned}". Review before confirming.`);
+    appendEvent("validation", `User edited transcript to: "${cleaned}".`);
+    try {
+      await parseTranscriptWithBackend(cleaned, null);
+    } catch (err) {
+      handleParserFailure(err);
+    }
+  };
+
+  const handleSelectAlternative = async (altTranscript: string) => {
+    const cleaned = altTranscript.trim();
+    if (!cleaned) return;
+    setRecognizedText(cleaned);
+    setRecoveryAnnouncement(`Selected alternative "${cleaned}". Review before confirming.`);
+    appendEvent("validation", `User picked alternative: "${cleaned}".`);
+    try {
+      await parseTranscriptWithBackend(cleaned, asrConfidence);
+    } catch (err) {
+      handleParserFailure(err);
+    }
+  };
+
+  const handleRepeatCommand = () => {
+    setParsedCommand(null);
+    setExecutionOutcome(null);
+    setConfirmedCommand(null);
+    setCorrectionConfirmed(false);
+    setParserError(null);
+    setVoiceError(null);
+    setCaptureState("idle");
+    setRecoveryAnnouncement("Command cleared. Press Speak to repeat your voice command.");
+    appendEvent("validation", "User chose Repeat; pending command cleared without execution.");
+  };
+
+  const handleRejectCommand = () => {
+    setParsedCommand(null);
+    setExecutionOutcome(null);
+    setConfirmedCommand(null);
+    setCorrectionConfirmed(false);
+    setParserError(null);
+    setCaptureState("idle");
+    setRecoveryAnnouncement("Command rejected cleanly without executing.");
+    appendEvent("validation", "User rejected suggested command; no action executed.");
   };
 
   const isVoiceBusy = captureState === "listening" || captureState === "processing";
@@ -837,9 +964,11 @@ export function App() {
                 <VoiceCommandPanel
                   engineChoice={engineChoice}
                   speechLocale={speechLocale}
+                  speechMode={speechMode}
                   webSpeechSupported={webSpeechSupported}
-                  biasingSupported={biasingSupported}
-                  biasingApplied={biasingApplied}
+                  biasingStatus={biasingStatus}
+                  languagePackStatus={languagePackStatus}
+                  installingPack={installingPack}
                   availableMics={availableMics}
                   selectedMicId={selectedMicId}
                   captureState={captureState}
@@ -848,7 +977,6 @@ export function App() {
                   activeEngineName={activeEngineName}
                   interimText={interimText}
                   recognizedText={recognizedText}
-                  alternatives={alternatives}
                   errorMessage={voiceError}
                   parserError={parserError}
                   canFallbackOffline={canFallbackOffline}
@@ -862,6 +990,8 @@ export function App() {
                   enginesInfo={enginesInfo}
                   onEngineChoiceChange={setEngineChoice}
                   onSpeechLocaleChange={setSpeechLocale}
+                  onSpeechModeChange={handleSpeechModeChange}
+                  onInstallLanguagePack={() => void handleInstallLanguagePack()}
                   onSelectedMicChange={setSelectedMicId}
                   onRefreshMics={() => void refreshMicDevices()}
                   onFallbackToOffline={handleFallbackToOffline}
@@ -872,13 +1002,21 @@ export function App() {
                 <CommandValidationPanel
                   parsedCommand={parsedCommand}
                   confirmedCommand={confirmedCommand}
+                  alternatives={alternatives}
                   evaluation={validation}
                   executionMode={executionMode}
                   executionOutcome={executionOutcome}
                   pipelineError={pipelineError}
+                  recoveryAnnouncement={recoveryAnnouncement}
+                  asrLatencyMs={transcriptionDurationMs}
+                  parseLatencyMs={parseLatencyMs}
                   correctionConfirmed={correctionConfirmed}
                   isBusy={isVoiceBusy}
                   onConfirmCorrection={handleConfirmCorrection}
+                  onApplyEdit={(edited) => void handleApplyEdit(edited)}
+                  onRepeatCommand={handleRepeatCommand}
+                  onRejectCommand={handleRejectCommand}
+                  onSelectAlternative={(alt) => void handleSelectAlternative(alt)}
                 />
 
                 <ActivityLog events={activityEvents} />

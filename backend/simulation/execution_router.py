@@ -1,5 +1,6 @@
 """Safe execution router enforcing Mock-Arena-only execution vs read-only Advisory mode."""
 
+import time
 from datetime import datetime, timezone
 from typing import List, Optional
 
@@ -10,6 +11,7 @@ from backend.models.engine import (
     ExecutionMode,
     ExecutionOutcome,
     GameStateSnapshot,
+    StageLatencyMetrics,
 )
 from backend.simulation.mock_arena import MockArena
 
@@ -36,6 +38,7 @@ class SafeExecutionRouter:
         now_ms: Optional[int] = None,
     ) -> ExecutionOutcome:
         """Validate a parsed command and execute ONLY when mode is MOCK_ARENA."""
+        t_val_start = time.perf_counter()
         state = external_state if external_state is not None else self._arena.snapshot()
         decision = validate_command_sequence(
             parsed=parsed,
@@ -44,6 +47,7 @@ class SafeExecutionRouter:
             now_ms=now_ms,
             allow_confirmed=allow_confirmed,
         )
+        validate_ms = round((time.perf_counter() - t_val_start) * 1000.0, 3)
 
         # Read-only Advisory policy: NEVER execute actions when in ADVISORY_ONLY mode.
         if execution_mode == ExecutionMode.ADVISORY_ONLY:
@@ -77,6 +81,12 @@ class SafeExecutionRouter:
                 decision=decision,
                 records=records,
                 arena_state=None,
+                stage_latency_ms=StageLatencyMetrics(
+                    parse_ms=0.0,
+                    validate_ms=validate_ms,
+                    execute_ms=0.0,
+                    total_ms=validate_ms,
+                ),
                 message=msg,
             )
 
@@ -89,11 +99,19 @@ class SafeExecutionRouter:
                 decision=decision,
                 records=[],
                 arena_state=self._arena.get_state(),
+                stage_latency_ms=StageLatencyMetrics(
+                    parse_ms=0.0,
+                    validate_ms=validate_ms,
+                    execute_ms=0.0,
+                    total_ms=validate_ms,
+                ),
                 message=f"Mock Arena did not execute: {decision.overall_reason}",
             )
 
+        t_exec_start = time.perf_counter()
         records = self._arena.execute_validated_sequence(decision, parsed)
         updated_state = self._arena.get_state()
+        execute_ms = round((time.perf_counter() - t_exec_start) * 1000.0, 3)
         return ExecutionOutcome(
             execution_mode=ExecutionMode.MOCK_ARENA,
             executed=True,
@@ -101,5 +119,11 @@ class SafeExecutionRouter:
             decision=decision,
             records=records,
             arena_state=updated_state,
+            stage_latency_ms=StageLatencyMetrics(
+                parse_ms=0.0,
+                validate_ms=validate_ms,
+                execute_ms=execute_ms,
+                total_ms=round(validate_ms + execute_ms, 3),
+            ),
             message=f"Executed {len(records)} action(s) inside VOXARE Mock Arena.",
         )

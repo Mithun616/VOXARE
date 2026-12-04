@@ -8,13 +8,14 @@ This document defines the modular architecture for **VOXARE** (`PS-AI-01`: Voice
 
 ```mermaid
 flowchart LR
-    Mic["Browser Microphone<br/>Web Audio API (16 kHz Mono PCM WAV)"] --> API["FastAPI Security & Rate-Limit Boundary<br/>(CORS, Headers, 10MB Cap, Timeout)"]
+    Mic["Browser Microphone<br/>Web Speech (On-Device / Server) or 16 kHz WAV"] -->|"Web Speech Text or FormData <= 10 MB"| API["FastAPI Security & Rate-Limit Boundary<br/>(CORS, Headers, 10MB Cap, Timeout)"]
     API -->|"POST /api/speech/transcribe<br/>or /benchmark"| Speech["backend/speech/<br/>Vosk & Faster-Whisper (Thread-Safe)"]
-    Speech -->|"Raw Transcript + Confidence"| Parser["backend/commands/intent_parser.py<br/>Conservative Normalization & Confirmation Gate"]
+    Speech -->|"Raw Transcript + Confidence"| Parser["backend/commands/intent_parser.py<br/>Raw / Suggested / Confirmed Gate"]
+    API -->|"POST /api/commands/parse"| Parser
     API -->|"POST /api/vision/analyze-hud"| Vision["backend/vision/<br/>Screenshot, Battlefield & HUD Elixir Calibration"]
-    Parser --> Engine["backend/engine/decision_engine.py<br/>Freshness, Card Catalog, Elixir & Queue Validation"]
+    Parser -->|"User-Confirmed Command"| Engine["backend/engine/decision_engine.py<br/>Freshness, Card Catalog, Elixir & Queue Validation"]
     Vision -->|"Calibrated Elixir + Slot Bounds"| Engine
-    Engine -->|"MOCK_ARENA (Valid)"| MockArena["backend/simulation/mock_arena.py<br/>In-Memory Simulated Hand & Elixir"]
+    Engine -->|"MOCK_ARENA (Simulated Execution + Stage Latency)"| MockArena["backend/simulation/mock_arena.py<br/>In-Memory Simulated Hand & Elixir"]
     Engine -->|"ADVISORY_ONLY (Read-Only Live Policy)"| Advisory["backend/simulation/execution_router.py<br/>Advisory Recommendation (No Execution)"]
     MockArena --> UI["dashboard/<br/>React + TypeScript Companion UI"]
     Advisory --> UI
@@ -22,12 +23,23 @@ flowchart LR
 
 ---
 
-## 2. Safety & Design Boundaries
+## 2. Speech Modes, Contextual Biasing & Privacy Boundaries
+
+1. **Browser Web Speech Modes (`dashboard/src/utils/webSpeechRecognizer.ts`):**
+   - **On-device + biasing (preferred):** Sets `processLocally = true`, checks language pack availability (`SpeechRecognition.available` / `install`), and attaches `SpeechRecognition.phrases` (`SpeechRecognitionPhrase`) for Clash Royale cards, actions, locations, and phrases. Falls back honestly to explicit `"Biasing unsupported"` / `"Server-based, biasing inactive"` badges whenever browser APIs or language packs are absent — never claims `"biasing active"` unless an on-device session accepted `phrases`.
+   - **Server-based (default, no biasing):** Sets `processLocally = false` and omits `phrases`. **Privacy notice:** Audio in server-based mode is sent to the browser vendor's cloud speech servers and is not offline.
+   - Mode and locale (`en-IN` / `en-US`) cannot switch silently mid-session; interim text never triggers command parsing or Mock Arena execution; deprecated `SpeechGrammar` is never used.
+2. **Offline Fallback Engines (`backend/speech/`):**
+   - `FasterWhisperRecognizer` (`cpu/int8` fallback if CUDA runtime DLLs are absent) and `VoskSpeechRecognizer` process 16 kHz mono 16-bit PCM WAV recordings locally with zero external network transmission.
+
+---
+
+## 3. Safety & Design Boundaries
 
 1. **Zero Unauthorized Live-Game Automation:** VOXARE does not bundle or call ADB, PyAutoGUI, Windows UI injection, macros, or game memory hooks.
-2. **Strict Mock Arena vs. Advisory Isolation (`SafeExecutionRouter`):** Validated actions mutate game state **only** inside `MockArena` when `ExecutionMode.MOCK_ARENA` is selected. Under `ExecutionMode.ADVISORY_ONLY`, `executed` is guaranteed `False` (`blocked_by_safety_policy=True` for valid recommendations).
-3. **Honest Uncertainty & No Fabricated Card Names:**
-   - `CommandParseResponse` preserves `original_transcript` separately from `proposed_transcript`, sets `confirmation_required=True` on low ASR confidence (`< 0.65`) or ambiguous lanes/terms, and keeps `executable=False` until safe confirmation.
+2. **Strict Mock Arena vs. Advisory Isolation (`SafeExecutionRouter`):** Validated actions mutate game state **only** inside `MockArena` when `ExecutionMode.MOCK_ARENA` is selected, returning per-stage `stage_latency_ms` (`parse_ms`, `validate_ms`, `execute_ms`, `total_ms`). Under `ExecutionMode.ADVISORY_ONLY`, `executed` is guaranteed `False` (`blocked_by_safety_policy=True` for valid recommendations).
+3. **Three-Tier Command Separation & Recovery (`intent_parser.py` & `CommandValidationPanel.tsx`):**
+   - Keeps **1) Original raw transcript**, **2) Suggested interpretation** (`suggested_interpretation` / `proposed_transcript`), and **3) User-confirmed command** strictly distinct. Unconfirmed suggestions, ambiguous phrases, and top browser alternatives require explicit **Confirm**, **Edit**, **Repeat**, **Reject**, or explicit alternative selection before `MockArena` execution.
    - `HudAnalysisResult` (`backend/vision/hud_analyzer.py`) calibrates bottom-HUD bounds, elixir track fill (`0..10`), and 4 card-slot rectangles, while keeping `recognized_card = None` (`card_identification_supported = False`) because no card-template classifier is bundled.
 4. **Local-First & Concurrency Safe:** Vosk (`vosk.Model`) and Faster-Whisper (`WhisperModel`) load lazily behind `threading.Lock()` guards; FastAPI routes blocking inference through Starlette's threadpool bounded by `asyncio.wait_for`.
 

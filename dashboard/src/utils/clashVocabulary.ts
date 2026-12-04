@@ -65,12 +65,25 @@ export const CLASH_COMMON_COMMAND_PHRASES: readonly string[] = [
   "Save some elixir",
 ];
 
+/**
+ * Initial configurable phrase boost weights for on-device contextual biasing.
+ * Tune strictly via measured human-voice evaluation in docs/benchmarks.md, not guesswork.
+ */
+export const VOCAB_BOOST_WEIGHTS = {
+  card: 7,
+  location: 5,
+  commandPhrase: 4,
+  action: 3,
+} as const;
+
 export interface ContextualPhraseSpec {
   phrase: string;
   boost: number;
 }
 
-export function buildContextualVocabularyPhrases(): ContextualPhraseSpec[] {
+export function buildContextualVocabularyPhrases(
+  weights: typeof VOCAB_BOOST_WEIGHTS = VOCAB_BOOST_WEIGHTS
+): ContextualPhraseSpec[] {
   const seen = new Set<string>();
   const specs: ContextualPhraseSpec[] = [];
 
@@ -81,10 +94,10 @@ export function buildContextualVocabularyPhrases(): ContextualPhraseSpec[] {
     specs.push({ phrase: phrase.trim(), boost });
   };
 
-  for (const card of CLASH_CARD_PHRASES) pushUnique(card, 7);
-  for (const loc of CLASH_LOCATION_PHRASES) pushUnique(loc, 5);
-  for (const act of CLASH_ACTION_PHRASES) pushUnique(act, 3);
-  for (const cmd of CLASH_COMMON_COMMAND_PHRASES) pushUnique(cmd, 4);
+  for (const card of CLASH_CARD_PHRASES) pushUnique(card, weights.card);
+  for (const loc of CLASH_LOCATION_PHRASES) pushUnique(loc, weights.location);
+  for (const cmd of CLASH_COMMON_COMMAND_PHRASES) pushUnique(cmd, weights.commandPhrase);
+  for (const act of CLASH_ACTION_PHRASES) pushUnique(act, weights.action);
 
   return specs;
 }

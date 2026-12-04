@@ -414,17 +414,28 @@ def execute_pipeline(
 ):
     """Parse, validate, and safely route a command to Mock Arena or read-only Advisory."""
     try:
+        t0 = time.perf_counter()
         parsed = parse_gaming_command(
             payload.transcript,
             asr_confidence=payload.asr_confidence,
             min_confidence=payload.min_confidence,
         )
-        return router.route_and_execute(
+        parse_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+        outcome = router.route_and_execute(
             parsed=parsed,
             execution_mode=payload.execution_mode,
             external_state=payload.external_state,
             allow_confirmed=payload.confirm_proposed,
         )
+        if outcome.stage_latency_ms is not None:
+            outcome.stage_latency_ms.parse_ms = parse_ms
+            outcome.stage_latency_ms.total_ms = round(
+                parse_ms
+                + outcome.stage_latency_ms.validate_ms
+                + outcome.stage_latency_ms.execute_ms,
+                3,
+            )
+        return outcome
     except Exception:
         logger.exception("Execution pipeline raised an unexpected exception")
         return JSONResponse(

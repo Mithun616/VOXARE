@@ -1,8 +1,11 @@
 import type {
   BackendStatus,
+  BiasingStatus,
+  LanguagePackStatus,
   ParserErrorInfo,
   SpeechEnginesResponse,
   SpeechLocaleChoice,
+  SpeechRecognitionMode,
   TranscribeEngineChoice,
   VoiceCaptureState,
 } from "../types/dashboard";
@@ -12,9 +15,11 @@ import { WaveformVisualizer } from "./WaveformVisualizer";
 interface VoiceCommandPanelProps {
   engineChoice: TranscribeEngineChoice;
   speechLocale: SpeechLocaleChoice;
+  speechMode: SpeechRecognitionMode;
   webSpeechSupported: boolean;
-  biasingSupported: boolean;
-  biasingApplied: boolean | null;
+  biasingStatus: BiasingStatus;
+  languagePackStatus: LanguagePackStatus;
+  installingPack: boolean;
   availableMics: AudioInputDeviceOption[];
   selectedMicId: string;
   captureState: VoiceCaptureState;
@@ -23,7 +28,6 @@ interface VoiceCommandPanelProps {
   activeEngineName: string | null;
   interimText: string;
   recognizedText: string;
-  alternatives: string[];
   errorMessage: string | null;
   parserError: ParserErrorInfo | null;
   canFallbackOffline: boolean;
@@ -37,6 +41,8 @@ interface VoiceCommandPanelProps {
   enginesInfo: SpeechEnginesResponse | null;
   onEngineChoiceChange: (engine: TranscribeEngineChoice) => void;
   onSpeechLocaleChange: (locale: SpeechLocaleChoice) => void;
+  onSpeechModeChange: (mode: SpeechRecognitionMode) => void;
+  onInstallLanguagePack: () => void;
   onSelectedMicChange: (deviceId: string) => void;
   onRefreshMics: () => void;
   onFallbackToOffline: () => void;
@@ -44,12 +50,25 @@ interface VoiceCommandPanelProps {
   onStopRecording: () => void;
 }
 
+function formatBiasingBadge(status: BiasingStatus): { label: string; className: string } {
+  switch (status) {
+    case "on-device-biasing-active":
+      return { label: "On-device + biasing active", className: "is-ready" };
+    case "server-biasing-inactive":
+      return { label: "Server-based, biasing inactive", className: "is-missing" };
+    default:
+      return { label: "Biasing unsupported", className: "is-missing" };
+  }
+}
+
 export function VoiceCommandPanel({
   engineChoice,
   speechLocale,
+  speechMode,
   webSpeechSupported,
-  biasingSupported,
-  biasingApplied,
+  biasingStatus,
+  languagePackStatus,
+  installingPack,
   availableMics,
   selectedMicId,
   captureState,
@@ -58,7 +77,6 @@ export function VoiceCommandPanel({
   activeEngineName,
   interimText,
   recognizedText,
-  alternatives,
   errorMessage,
   parserError,
   canFallbackOffline,
@@ -72,6 +90,8 @@ export function VoiceCommandPanel({
   enginesInfo,
   onEngineChoiceChange,
   onSpeechLocaleChange,
+  onSpeechModeChange,
+  onInstallLanguagePack,
   onSelectedMicChange,
   onRefreshMics,
   onFallbackToOffline,
@@ -91,6 +111,11 @@ export function VoiceCommandPanel({
           : recognizedText
             ? "Ready"
             : "Idle";
+
+  const biasingBadge = formatBiasingBadge(biasingStatus);
+  const showServerPrivacyNote =
+    engineChoice === "web-speech" &&
+    (speechMode === "server-default" || biasingStatus === "server-biasing-inactive");
 
   const handleMicClick = () => {
     if (isProcessing) return;
@@ -168,6 +193,30 @@ export function VoiceCommandPanel({
         />
       </div>
 
+      {engineChoice === "web-speech" && (
+        <div className="vx-biasing-status-row" aria-label="Speech biasing mode status">
+          <span className={`vx-eng-pill ${biasingBadge.className}`} role="status">
+            {biasingBadge.label}
+          </span>
+          {languagePackStatus === "downloadable" && (
+            <button
+              type="button"
+              className="vx-inline-action-btn"
+              onClick={onInstallLanguagePack}
+              disabled={installingPack || isListening || isProcessing}
+            >
+              {installingPack ? "Installing..." : `Install ${speechLocale} Pack`}
+            </button>
+          )}
+        </div>
+      )}
+
+      {showServerPrivacyNote && (
+        <p className="vx-privacy-note">
+          Server-based Web Speech sends microphone audio to your browser vendor&apos;s speech service and is not offline.
+        </p>
+      )}
+
       <div className="vx-transcript-box" aria-live="polite">
         <span className="vx-field-label">Raw Recognized Transcript</span>
         <p className={`vx-transcript-text ${!recognizedText && !interimText ? "is-placeholder" : ""}`}>
@@ -236,7 +285,7 @@ export function VoiceCommandPanel({
               >
                 <option value="web-speech" disabled={!webSpeechSupported}>
                   {webSpeechSupported
-                    ? "Browser Web Speech API (Default, Online)"
+                    ? "Browser Web Speech API (Default)"
                     : "Web Speech API (Unsupported in this browser)"}
                 </option>
                 <option value="auto">Auto Offline (Faster-Whisper → Vosk Fallback)</option>
@@ -257,6 +306,29 @@ export function VoiceCommandPanel({
               )}
             </div>
           </div>
+
+          {engineChoice === "web-speech" && (
+            <div className="vx-engine-picker">
+              <label className="vx-field-label" htmlFor="vx-speech-mode-select">
+                Web Speech Recognition Mode
+              </label>
+              <select
+                id="vx-speech-mode-select"
+                className="vx-select vx-select-full"
+                aria-label="Web Speech recognition mode"
+                value={speechMode}
+                onChange={(e) => onSpeechModeChange(e.target.value as SpeechRecognitionMode)}
+                disabled={isListening || isProcessing}
+              >
+                <option value="on-device-preferred">
+                  On-device + biasing (preferred)
+                </option>
+                <option value="server-default">
+                  Server-based (default, no biasing)
+                </option>
+              </select>
+            </div>
+          )}
 
           <div className="vx-engine-picker">
             <label className="vx-field-label" htmlFor="vx-mic-device-select">
@@ -316,22 +388,13 @@ export function VoiceCommandPanel({
             </div>
             <div className="vx-metric-cell">
               <span className="vx-field-label">Biasing</span>
-              <strong>
-                {biasingApplied === true
-                  ? "Phrases Active"
-                  : biasingSupported
-                    ? "Supported"
-                    : "Browser Unsupported"}
-              </strong>
+              <strong>{biasingBadge.label}</strong>
+            </div>
+            <div className="vx-metric-cell">
+              <span className="vx-field-label">Lang Pack</span>
+              <strong>{languagePackStatus}</strong>
             </div>
           </div>
-
-          {alternatives.length > 0 && (
-            <div className="vx-alternatives-box" aria-label="Recognition alternatives">
-              <span className="vx-field-label">Other Browser Alternatives (Raw Preserved)</span>
-              <p className="vx-val-reason">{alternatives.join(" | ")}</p>
-            </div>
-          )}
 
           {backendStatus === "connected" && enginesInfo && (
             <div className="vx-engines-bar" aria-label="Detected speech engines and hardware">

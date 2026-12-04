@@ -34,9 +34,24 @@ Accuracy percentages matched across both verification runs; mean latency varies 
 ### Critical Synthetic-Audio Limitation
 These metrics are measured **exclusively** on clean synthetic Windows SAPI speech. They do **not** establish real-world recognition accuracy across diverse human voices, regional accents, overlapping game sound effects, background noise, or varied hardware microphones. End-to-end human speech quality remains to be measured locally by recording real samples in the companion dashboard (`assets/audio/benchmark/`).
 
-## 2. Repeatable Human-Voice Evaluation Protocol (`en-IN` / `en-US` / `faster-whisper` / `vosk`)
+## 2. Human-Voice Evaluation Results (`en-IN` vs `en-US` vs `Faster-Whisper` vs `Vosk`)
 
 - **Evaluation Harness:** `backend/speech/human_eval.py` (`evaluate_human_manifest`, `score_utterance`, `aggregate_evaluations`).
+- **Recording Guide:** See [`docs/speech-evaluation.md`](speech-evaluation.md).
+- **Local Runtime Environment Inspected (`2026-12-05`):**
+  - `faster-whisper`: `1.2.1` installed in `.venv` (`SpeechEngineStatus.READY`, `models/faster-whisper`)
+  - OS / CPU: Windows 11 (`Intel64 Family 6 Model 186 Stepping 3, GenuineIntel`, 12 logical cores)
+  - GPU: CUDA device `1` detected (`NVIDIA GeForce MX550`); `cublas64_12.dll` unavailable in local runtime -> **`FasterWhisperRecognizer` runs on `cpu` / `int8`**
+  - Browser On-Device Language Pack (`en-IN` / `en-US`): Dependent on user's local Chrome/Edge installation at capture time
+- **Dataset Status (`2026-12-05`):** Checked `assets/audio/benchmark/` (`evaluation_prompts.json` + `README.md` only). **Zero consented human microphone recordings or human manifests have been collected locally yet.** Per project accuracy policy, synthetic TTS results are never reported as human accuracy.
+
+| Engine / Locale | Browser / Runtime & Mode | Sample Count | WER | Exact Match | Card Acc. | Action Acc. | Location Acc. | Mean Latency | Failed Rate | Date |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Web Speech (`en-IN`) | Browser (on-device + biasing or server) | `0` | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* |
+| Web Speech (`en-US`) | Browser (on-device + biasing or server) | `0` | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* |
+| Faster-Whisper (`base.en`) | Python `.venv`, `cpu` / `int8` | `0` | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* |
+| Vosk (`small-en-us-0.15`) | Python `.venv`, `cpu` / `default` | `0` | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* | *not yet measured* |
+
 - **Required Real-Microphone Commands (`HUMAN_EVAL_PROMPTS`):**
   1. `"Play Fireball on the left lane."`
   2. `"Deploy Giant at the right bridge."`
@@ -44,7 +59,7 @@ These metrics are measured **exclusively** on clean synthetic Windows SAPI speec
   4. `"Use Arrows on the right lane."`
   5. `"Deploy Hog Rider at the right bridge."`
   6. `"Play Musketeer in the center."`
-- **Dashboard Capture Workflow:** Open the **Benchmark (Vosk vs Whisper)** tab in VOXARE, select each prompt preset, enable local WAV saving (`Save WAV locally`), and record live human microphone runs for **Vosk + Faster-Whisper**, **Web Speech (`en-IN`)**, and **Web Speech (`en-US`)**. Export the browser capture log (`Export JSON`) and run `python -m backend.speech.human_eval --manifest <manifest.json>` to compute WER, exact command match, card/action/lane-location accuracy, mean latency (`ms`), and failed recognition rate strictly from real human recordings (never synthetic TTS).
+- **Dashboard Capture Workflow:** Open the **Benchmark (Vosk vs Whisper)** tab in VOXARE, select each prompt preset, enable local WAV saving (`Save WAV locally`), and record live human microphone runs for **Vosk + Faster-Whisper**, **Web Speech (`en-IN`)**, and **Web Speech (`en-US`)**. Export the browser capture log (`Export JSON`) and run `.\.venv\Scripts\python.exe -m backend.speech.human_eval --manifest <manifest.json>`.
 
 ## 3. Calibrated HUD & Elixir Benchmark (`assets/screenshots/`)
 

@@ -1,10 +1,20 @@
 /**
- * Optional browser-native Web Speech API adapter (SpeechRecognition / webkitSpeechRecognition).
- * Supports feature-detected contextual biasing via SpeechRecognition.phrases / SpeechRecognitionPhrase,
- * inspects alternatives without mutating the raw transcript, prevents duplicate final segments,
- * and never discards an already-captured final transcript if a trailing error event fires before onend.
+ * Browser-native Web Speech API adapter (SpeechRecognition / webkitSpeechRecognition).
+ * Chrome/Chromium applies SpeechRecognition.phrases ONLY when processLocally === true and
+ * an on-device language pack is available for the selected locale.
+ *
+ * Truthful mode & biasing rules:
+ * - Never display "on-device biasing active" unless processLocally was enabled AND phrases were accepted.
+ * - Never switch modes silently mid-session.
+ * - Server-based mode sends audio to the browser vendor's speech service and is NOT offline.
+ * - Deprecated SpeechGrammar / SpeechGrammarList is intentionally unused.
  */
 
+import type {
+  BiasingStatus,
+  LanguagePackStatus,
+  SpeechRecognitionMode,
+} from "../types/dashboard";
 import { buildContextualVocabularyPhrases } from "./clashVocabulary";
 
 export interface WebSpeechOutcome {
@@ -12,6 +22,7 @@ export interface WebSpeechOutcome {
   confidence: number | null;
   alternatives: string[];
   biasingApplied: boolean;
+  biasingStatus: BiasingStatus;
   warning: string | null;
   engine: string;
   durationMs: number;
@@ -44,6 +55,7 @@ interface SpeechRecognitionLike {
   interimResults: boolean;
   continuous: boolean;
   maxAlternatives: number;
+  processLocally?: boolean;
   phrases?: unknown;
   onresult: ((event: SpeechRecognitionEventLike) => void) | null;
   onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
@@ -53,14 +65,25 @@ interface SpeechRecognitionLike {
   abort: () => void;
 }
 
-type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+interface SpeechRecognitionStaticLike {
+  new (): SpeechRecognitionLike;
+  available?: (options: {
+    langs: string[];
+    processLocally?: boolean;
+  }) => Promise<string> | string;
+  install?: (options: {
+    langs: string[];
+    processLocally?: boolean;
+  }) => Promise<boolean> | boolean;
+}
+
 type SpeechRecognitionPhraseCtor = new (phrase: string, boost?: number) => unknown;
 
-function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+function getSpeechRecognitionCtor(): SpeechRecognitionStaticLike | null {
   if (typeof window === "undefined") return null;
   const win = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionCtor;
-    webkitSpeechRecognition?: SpeechRecognitionCtor;
+    SpeechRecognition?: SpeechRecognitionStaticLike;
+    webkitSpeechRecognition?: SpeechRecognitionStaticLike;
   };
   return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
 }
@@ -79,6 +102,19 @@ export function isWebSpeechSupported(): boolean {
   return getSpeechRecognitionCtor() !== null;
 }
 
+export function isProcessLocallySupported(): boolean {
+  const Ctor = getSpeechRecognitionCtor();
+  if (!Ctor) return false;
+  try {
+    const proto = Ctor.prototype as Record<string, unknown> | undefined;
+    if (proto && "processLocally" in proto) return true;
+    const sample = new Ctor();
+    return "processLocally" in sample;
+  } catch {
+    return false;
+  }
+}
+
 export function isContextualBiasingSupported(): boolean {
   const Ctor = getSpeechRecognitionCtor();
   const PhraseCtor = getSpeechRecognitionPhraseCtor();
@@ -93,16 +129,57 @@ export function isContextualBiasingSupported(): boolean {
   }
 }
 
+function normalizeAvailabilityString(raw: unknown): LanguagePackStatus {
+  if (typeof raw !== "string") return "unsupported";
+  const cleaned = raw.trim().toLowerCase();
+  if (
+    cleaned === "available" ||
+    cleaned === "downloadable" ||
+    cleaned === "downloading" ||
+    cleaned === "unavailable"
+  ) {
+    return cleaned;
+  }
+  return "unsupported";
+}
+
+export async function checkOnDeviceLanguageAvailability(
+  lang: string
+): Promise<LanguagePackStatus> {
+  const Ctor = getSpeechRecognitionCtor();
+  if (!Ctor || typeof Ctor.available !== "function") {
+    return "unsupported";
+  }
+  try {
+    const res = await Ctor.available({ langs: [lang], processLocally: true });
+    return normalizeAvailabilityString(res);
+  } catch {
+    return "unsupported";
+  }
+}
+
+export async function installOnDeviceLanguagePack(lang: string): Promise<boolean> {
+  const Ctor = getSpeechRecognitionCtor();
+  if (!Ctor || typeof Ctor.install !== "function") {
+    return false;
+  }
+  try {
+    const ok = await Ctor.install({ langs: [lang], processLocally: true });
+    return Boolean(ok);
+  } catch {
+    return false;
+  }
+}
+
 function applyContextualPhrases(rec: SpeechRecognitionLike): boolean {
   const PhraseCtor = getSpeechRecognitionPhraseCtor();
-  if (!PhraseCtor || !("phrases" in rec)) {
+  if (!PhraseCtor || !("phrases" in rec) || rec.processLocally !== true) {
     return false;
   }
 
   try {
     const specs = buildContextualVocabularyPhrases();
     const entries = specs.map((item) => new PhraseCtor(item.phrase, item.boost));
-    // Support both writable SpeechRecognition.phrases array and live list containers.
     if (Array.isArray(rec.phrases)) {
       rec.phrases.splice(0, rec.phrases.length, ...entries);
     } else {
@@ -110,7 +187,6 @@ function applyContextualPhrases(rec: SpeechRecognitionLike): boolean {
     }
     return true;
   } catch {
-    // Gracefully continue without contextual biasing if browser rejects experimental format.
     return false;
   }
 }
@@ -135,13 +211,13 @@ export function mapWebSpeechError(errorCode: string): {
     case "language-not-supported":
       return {
         message:
-          "Selected recognition locale is not supported by your browser speech service. Choose another locale or offline engine.",
+          "Selected recognition locale or on-device language pack is unavailable in this browser. Install/switch mode or use an offline engine.",
         canFallbackOffline: true,
       };
     case "network":
       return {
         message:
-          "Web Speech API network error (cloud speech service unreachable). Switch to Offline Faster-Whisper or Vosk.",
+          "Web Speech API network error (vendor cloud speech service unreachable). Switch to Offline Faster-Whisper or Vosk.",
         canFallbackOffline: true,
       };
     case "audio-capture":
@@ -183,17 +259,33 @@ export class WebSpeechSession {
   private finalTranscript = "";
   private finalConfidence: number | null = null;
   private biasingApplied = false;
+  private biasingStatus: BiasingStatus = "unsupported";
   private settled = false;
   private stopRequested = false;
+  private abortedBeforeStart = false;
 
   start(options: {
     lang: string;
+    mode?: SpeechRecognitionMode;
+    onBiasingResolved?: (status: BiasingStatus, packStatus: LanguagePackStatus) => void;
     onInterim: (text: string) => void;
     onComplete: (outcome: WebSpeechOutcome) => void;
     onError: (errorCode: string, message: string, canFallbackOffline: boolean) => void;
   }): void {
+    void this.startInternal(options);
+  }
+
+  private async startInternal(options: {
+    lang: string;
+    mode?: SpeechRecognitionMode;
+    onBiasingResolved?: (status: BiasingStatus, packStatus: LanguagePackStatus) => void;
+    onInterim: (text: string) => void;
+    onComplete: (outcome: WebSpeechOutcome) => void;
+    onError: (errorCode: string, message: string, canFallbackOffline: boolean) => void;
+  }): Promise<void> {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
+      options.onBiasingResolved?.("unsupported", "unsupported");
       options.onError(
         "unsupported",
         "Web Speech API is not supported in this browser (Chromium/Edge required). Use Offline Faster-Whisper or Vosk.",
@@ -202,35 +294,95 @@ export class WebSpeechSession {
       return;
     }
 
+    const requestedMode: SpeechRecognitionMode = options.mode ?? "on-device-preferred";
+
     this.settled = false;
     this.stopRequested = false;
+    this.abortedBeforeStart = false;
     this.archivedFinals = [];
     this.committedFinalByIndex = new Map();
     this.committedConfidences = [];
     this.collectedAlternatives = new Set();
     this.finalTranscript = "";
     this.finalConfidence = null;
+    this.biasingApplied = false;
+    this.biasingStatus = "unsupported";
     this.startedAt = performance.now();
+
+    let packStatus: LanguagePackStatus = "unsupported";
+    if (requestedMode === "on-device-preferred") {
+      if (typeof Ctor.available === "function") {
+        packStatus = await checkOnDeviceLanguageAvailability(options.lang);
+      }
+      if (this.abortedBeforeStart) return;
+      if (packStatus === "unavailable" || packStatus === "downloadable" || packStatus === "downloading") {
+        this.settled = true;
+        this.biasingStatus = "unsupported";
+        options.onBiasingResolved?.("unsupported", packStatus);
+        options.onError(
+          "language-not-supported",
+          packStatus === "unavailable"
+            ? `On-device speech pack for ${options.lang} is unavailable in this browser. Switch to Server-based mode or Offline Faster-Whisper/Vosk.`
+            : `On-device speech pack for ${options.lang} is not installed yet (${packStatus}). Install it in Diagnostics or choose Server-based mode.`,
+          true
+        );
+        return;
+      }
+    }
 
     const rec = new Ctor();
     rec.lang = options.lang;
     rec.interimResults = true;
     rec.continuous = true;
     rec.maxAlternatives = 3;
-    this.biasingApplied = applyContextualPhrases(rec);
+
+    const supportsProcessLocally = "processLocally" in rec;
+    const supportsPhrases = "phrases" in rec && getSpeechRecognitionPhraseCtor() !== null;
+
+    if (requestedMode === "on-device-preferred") {
+      if (supportsProcessLocally) {
+        rec.processLocally = true;
+        if (supportsPhrases && applyContextualPhrases(rec)) {
+          this.biasingApplied = true;
+          this.biasingStatus = "on-device-biasing-active";
+        } else {
+          this.biasingApplied = false;
+          this.biasingStatus = "unsupported";
+        }
+      } else {
+        // Never claim biasing active without processLocally=true on-device mode.
+        this.biasingApplied = false;
+        this.biasingStatus = supportsPhrases ? "server-biasing-inactive" : "unsupported";
+      }
+    } else {
+      if (supportsProcessLocally) {
+        rec.processLocally = false;
+      }
+      this.biasingApplied = false;
+      this.biasingStatus = "server-biasing-inactive";
+    }
+
+    options.onBiasingResolved?.(this.biasingStatus, packStatus);
+
+    const engineLabel =
+      this.biasingStatus === "on-device-biasing-active"
+        ? `web-speech (${options.lang}, on-device + biasing)`
+        : this.biasingStatus === "server-biasing-inactive"
+          ? `web-speech (${options.lang}, server, biasing inactive)`
+          : `web-speech (${options.lang}, online)`;
 
     const buildOutcome = (warning: string | null = null): WebSpeechOutcome => ({
       transcript: this.finalTranscript.trim(),
       confidence: this.finalConfidence,
       alternatives: Array.from(this.collectedAlternatives).slice(0, 4),
       biasingApplied: this.biasingApplied,
+      biasingStatus: this.biasingStatus,
       warning,
-      engine: `web-speech (${options.lang}, online)`,
+      engine: engineLabel,
       durationMs: Math.round(performance.now() - this.startedAt),
     });
 
     rec.onresult = (event) => {
-      // If a browser reset its results array after a silence break, archive prior finalized indices first.
       const highestKnownIndex =
         this.committedFinalByIndex.size > 0
           ? Math.max(...Array.from(this.committedFinalByIndex.keys()))
@@ -279,7 +431,6 @@ export class WebSpeechSession {
               orderedCurrent[orderedCurrent.length - 1] ??
               this.archivedFinals[this.archivedFinals.length - 1];
 
-            // Skip identical consecutive final segments produced by some continuous browser engines.
             if (!prevSegment || normalizeSegmentKey(prevSegment) !== normalizeSegmentKey(text)) {
               this.committedFinalByIndex.set(i, text);
               const rawConf = typeof alt0.confidence === "number" ? alt0.confidence : 0;
@@ -318,8 +469,6 @@ export class WebSpeechSession {
       if (this.settled) return;
       const errorCode = event.error || "unknown";
 
-      // Never discard an already-recognized final transcript because of trailing onerror events
-      // (e.g., Chromium continuous no-speech or abort right after final speech or user stop).
       if (this.finalTranscript.trim()) {
         this.settled = true;
         const warning =
@@ -330,7 +479,6 @@ export class WebSpeechSession {
         return;
       }
 
-      // If the user explicitly pressed Stop before any result arrived, let onend complete cleanly as empty.
       if (this.stopRequested && errorCode === "aborted") {
         return;
       }
@@ -368,6 +516,7 @@ export class WebSpeechSession {
   }
 
   abort(): void {
+    this.abortedBeforeStart = true;
     this.stopRequested = true;
     this.settled = true;
     if (this.recognition) {

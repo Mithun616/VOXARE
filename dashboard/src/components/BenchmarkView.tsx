@@ -391,7 +391,7 @@ export function BenchmarkView({
                         ? `${Math.round(run.confidence * 100)}%`
                         : "Not measured"}
                     </td>
-                    <td>{run.biasingApplied ? "Active" : "Unsupported"}</td>
+                    <td>{run.biasingApplied ? "On-device active" : "Inactive / fallback"}</td>
                   </tr>
                 ))}
               </tbody>

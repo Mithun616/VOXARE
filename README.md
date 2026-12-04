@@ -89,7 +89,7 @@ Explicit capabilities derived from **PS-AI-01 (Voice-to-Action Clash Royale Cont
 
 | Capability / Requirement | Origin | VOXARE Implementation | Exact Source File(s) | Verification Method | Status |
 | --- | --- | --- | --- | --- | --- |
-| Live microphone voice capture | PS-AI-01 core | Web Audio API recorder resampling to 16 kHz mono 16-bit PCM WAV | `dashboard/src/utils/audioRecorder.ts`, `backend/speech/base.py` | Unit tests for WAV decoding & mic unavailability (`role="alert"`) | **Implemented** (e2e human mic UI tested manually only) |
+| Live microphone voice capture & Web Speech biasing | PS-AI-01 core | Web Audio API recorder (RMS/peak/clipping + 16 kHz PCM WAV) & feature-detected `processLocally` + `SpeechRecognition.phrases` | `dashboard/src/utils/audioRecorder.ts`, `dashboard/src/utils/webSpeechRecognizer.ts`, `dashboard/src/utils/clashVocabulary.ts` | Unit tests for WAV decoding, biasing modes, language-pack checks & error mapping (`webSpeechRecognizer.test.ts`, `App.test.tsx`) | **Implemented** (human mic field benchmark not yet collected) |
 | Offline speech-to-text transcription | PS-AI-01 core | Lazy-loaded `VoskSpeechRecognizer` & `FasterWhisperRecognizer` | `backend/speech/vosk_recognizer.py`, `backend/speech/faster_whisper_recognizer.py`, `backend/speech/service.py` | Mocked/stubbed API tests (`test_speech.py`) + 12-prompt synthetic TTS benchmark | **Implemented** |
 | Gaming vocabulary & command intent extraction | PS-AI-01 core | 27 card aliases, deploy/save-elixir actions, side/type target parser, multi-clause split | `backend/commands/intent_parser.py`, `backend/models/commands.py` | `test_commands.py`, `test_speech_accuracy.py`, `test_parser_properties.py` | **Implemented** |
 | Confidence-aware gating & ambiguity confirmation | Inferred safety requirement | `min_confidence=0.65`, conservative phrase repairs, explicit `confirmation_required` | `backend/commands/intent_parser.py`, `dashboard/src/components/CommandValidationPanel.tsx` | `test_speech_accuracy.py`, `test_engine_and_simulation.py` | **Implemented** |
@@ -136,9 +136,11 @@ VOXARE/
 │   └── main.py                       # FastAPI app, security middleware, rate limiter, API routes
 ├── dashboard/                        # React 19 + Vite 6 + TypeScript companion UI, ESLint, Vitest tests
 ├── docs/
-│   ├── ARCHITECTURE.md               # End-to-end data flow & safety boundaries
+│   ├── ARCHITECTURE.md               # End-to-end data flow, speech modes & safety boundaries
 │   ├── ACCESSIBILITY.md              # Implemented WCAG checks & known manual gaps
-│   └── benchmarks.md                 # Full synthetic TTS speech & calibrated HUD results
+│   ├── benchmarks.md                 # Synthetic TTS + honest Human Evaluation & HUD results
+│   ├── speech-comparison.md          # Side-by-side comparison with haq-benefits-navigator
+│   └── speech-evaluation.md          # Consent-based real human microphone recording protocol
 ├── tests/                            # 12 pytest modules (unit, API, vision, speech, security, Hypothesis)
 ├── .editorconfig
 ├── .env.example
@@ -159,10 +161,11 @@ VOXARE/
 1. **Browser Capture (`dashboard/src/utils/audioRecorder.ts`)**: `MicrophoneSession` captures single-channel audio (`autoGainControl: true`, `echoCancellation: true`, `noiseSuppression: true`), drains a 120 ms trailing buffer on stop, measures signal RMS/peak dBFS, and uses Web Audio API's native anti-aliased `OfflineAudioContext` polyphase resampler to convert hardware sample rates (44.1 / 48 kHz) into `16 kHz` `16-bit PCM WAV`.
 2. **Backend WAV Boundary & Conditioning (`backend/speech/base.py`)**: `decode_and_validate_wav` enforces `<= 10 MB` payloads and `0.1s–30.0s` duration bounds, while `preprocess_pcm16_for_asr` removes DC bias and applies conservative peak-capped normalization for quiet microphones.
 3. **Engine Abstractions (`backend/speech/` & `dashboard/src/utils/webSpeechRecognizer.ts`)**:
-   - `POST /api/speech/transcribe` supports `engine` (`auto` | `faster-whisper` | `vosk`): `auto` prefers `FasterWhisperRecognizer` when cached locally and falls back cleanly to `VoskSpeechRecognizer` if unavailable.
+   - **Browser Web Speech Modes (`dashboard/`):** Supports **On-device + biasing (preferred)** (`processLocally = true`, checking `SpeechRecognition.available` / `install`, attaching `SpeechRecognition.phrases` via `VOCAB_BOOST_WEIGHTS` in `clashVocabulary.ts`) and **Server-based (default, no biasing)** (`processLocally = false`, no `phrases`). A truthful live badge indicates `"On-device + biasing active"`, `"Server-based, biasing inactive"`, or `"Biasing unsupported"`, never claiming biasing active unless an on-device session accepted `phrases`. Server-based mode transmits microphone audio to the browser vendor's speech service and is not offline. Deprecated `SpeechGrammar` is not used.
+   - `POST /api/speech/transcribe` supports offline `engine` (`auto` | `faster-whisper` | `vosk`): `auto` prefers `FasterWhisperRecognizer` when cached locally and falls back cleanly to `VoskSpeechRecognizer`.
    - `VoskSpeechRecognizer`: Lazily initializes `vosk.Model` behind `threading.Lock()`, appends 250 ms trailing silence for Kaldi boundary completion, computes word-level confidence (`SetWords(True)`), and optionally enables `CLASH_ROYALE_GRAMMAR_PHRASES`.
    - `FasterWhisperRecognizer`: Lazily loads `Systran/faster-whisper-base.en` locally, retries without Silero VAD when short/soft speech is clipped, supplies `CLASH_ROYALE_INITIAL_PROMPT`, and falls back to CPU `int8` if CUDA fails at runtime.
-   - Optional `WebSpeechSession`: Chromium/Edge online `SpeechRecognition` adapter (`en-US` / `en-IN`) with live interim transcripts and explicit offline fallback recovery; maps missing/zero confidence to `null` so confirmation safeguards remain active.
+   - See [`docs/speech-comparison.md`](docs/speech-comparison.md) for architectural comparison with `haq-benefits-navigator` and [`docs/speech-evaluation.md`](docs/speech-evaluation.md) for human evaluation procedures.
 4. **Singleton Reuse (`backend/main.py`)**: `get_speech_service()`, `get_faster_whisper_speech_service()`, and `get_benchmark_service()` share the exact same recognizer instances via `@lru_cache(maxsize=1)`.
 
 ---
@@ -288,16 +291,16 @@ All automated checks below were executed directly against the repository; **only
 
 | Check Suite | Execution Type | Command | Result |
 | --- | --- | --- | --- |
-| Backend Pytest + Coverage (`13` modules) | Real automated tests (CV/Parser/Engine/Simulation unmocked; Speech HTTP endpoints use mock/stub recognizers; Hypothesis random fuzzing) | `.\.venv\Scripts\python.exe -m pytest --cov=backend --cov-report=term-missing` | **Passed: `62 passed`, `0 failed`, `0 skipped`** in `17.33s`; **Total coverage: `90.45%`** (`2011` stmts, `192` missed) |
-| Backend Lint & Format | Static analysis | `.\.venv\Scripts\python.exe -m ruff check backend tests` & `ruff format --check backend tests` | **Passed:** `All checks passed!`; `40 files already formatted` |
-| Backend Static Typing | Type check | `.\.venv\Scripts\python.exe -m mypy backend` | **Passed:** `Success: no issues found in 26 source files` |
-| Python Dependency Integrity & CVEs | Environment/PyPI check | `pip check` & `pip-audit -r requirements.txt` | **Passed:** `No broken requirements found.`; `No known vulnerabilities found` |
+| Backend Pytest (`14` modules) | Real automated tests (CV/Parser/Engine/Simulation unmocked; Speech HTTP endpoints use mock/stub recognizers; Hypothesis fuzzing) | `.\.venv\Scripts\python.exe -m pytest` | **Passed: `69 passed`, `0 failed`, `0 skipped`** (`19.96s`) |
+| Backend Lint & Format | Static analysis | `.\.venv\Scripts\python.exe -m ruff check backend tests` & `ruff format --check backend tests` | **Passed:** `All checks passed!`; `42 files already formatted` |
+| Backend Static Typing | Type check | `.\.venv\Scripts\python.exe -m mypy backend` | **Passed:** `Success: no issues found in 27 source files` |
+| Python Dependency Integrity & CVEs | Environment/PyPI check | `pip check` & `.\.venv\Scripts\python.exe -m pip_audit -r requirements.txt` | **Passed:** `No broken requirements found.`; `No known vulnerabilities found` |
 | Frontend ESLint + `jsx-a11y` | Static analysis | `cd dashboard && npm run lint` | **Passed:** `0` errors, `0` warnings |
-| Frontend UI & Accessibility Tests | Automated `jsdom` suite (mocked `fetch` & `MicrophoneSession`/`webkitSpeechRecognition`) | `cd dashboard && npm test` | **Passed: `9 passed` (`App.test.tsx`)** |
-| Frontend TypeScript + Vite Build | Compiler & bundler | `cd dashboard && npm run build` | **Passed:** `tsc -b && vite build` (`894ms`) |
-| npm Security Audit | Registry audit | `cd dashboard && npm audit --omit=dev` (vs `npm audit`) | **Production Passed (`0` vulnerabilities)**; Dev-only dependencies show `3` transitive advisories in `vitest`/`tinypool` |
+| Frontend UI & Web Speech Tests | Automated `jsdom` suite (mocked `fetch`, `MicrophoneSession` & `SpeechRecognition`) | `cd dashboard && npm test` | **Passed: `21 passed` (`13` in `App.test.tsx`, `8` in `webSpeechRecognizer.test.ts`)** |
+| Frontend TypeScript + Vite Build | Compiler & bundler | `cd dashboard && npm run build` | **Passed:** `tsc -b && vite build` |
+| npm Security Audit | Registry audit | `cd dashboard && npm audit --omit=dev` | **Production Passed (`0` vulnerabilities)** |
 | 12-Prompt Speech Benchmark | Environment-dependent (requires local `models/` + Windows SAPI) | In-process `SpeechBenchmarkService.benchmark_audio` on `evaluation_prompts.json` (`12` SAPI WAVs) | **Passed (Synthetic Audio):** Verified WER `15.30%` (Vosk) vs `8.33%` (Faster-Whisper), CUDA->CPU `int8` fallback |
-| Live Human Microphone Benchmark / GPU CUDA | Not run in automated CI | Requires human spoken dataset in `assets/audio/benchmark/` & `cublas64_12.dll` | **Not run / Environment-dependent** |
+| Live Human Microphone Benchmark (`docs/speech-evaluation.md`) | Pending user human recordings | `.\.venv\Scripts\python.exe -m backend.speech.human_eval --manifest <manifest.json>` | **Not yet measured** (`0` human recordings collected) |
 
 ---
 

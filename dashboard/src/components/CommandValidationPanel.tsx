@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type {
   CommandParseResponse,
   ExecutionMode,
@@ -8,26 +9,45 @@ import type {
 interface CommandValidationPanelProps {
   parsedCommand: CommandParseResponse | null;
   confirmedCommand: string | null;
+  alternatives: string[];
   evaluation: ValidationEvaluation;
   executionMode: ExecutionMode;
   executionOutcome: ExecutionOutcome | null;
   pipelineError: string | null;
+  recoveryAnnouncement: string | null;
+  asrLatencyMs: number | null;
+  parseLatencyMs: number | null;
   correctionConfirmed: boolean;
   isBusy: boolean;
   onConfirmCorrection: () => void;
+  onApplyEdit: (editedTranscript: string) => void;
+  onRepeatCommand: () => void;
+  onRejectCommand: () => void;
+  onSelectAlternative: (altTranscript: string) => void;
 }
 
 export function CommandValidationPanel({
   parsedCommand,
   confirmedCommand,
+  alternatives,
   evaluation,
   executionMode,
   executionOutcome,
   pipelineError,
+  recoveryAnnouncement,
+  asrLatencyMs,
+  parseLatencyMs,
   correctionConfirmed,
   isBusy,
   onConfirmCorrection,
+  onApplyEdit,
+  onRepeatCommand,
+  onRejectCommand,
+  onSelectAlternative,
 }: CommandValidationPanelProps) {
+  const [editing, setEditing] = useState(false);
+  const [editDraft, setEditDraft] = useState("");
+
   let displayStatus: string = evaluation.statusLabel;
   let badgeClass = !evaluation.hasCommand
     ? "is-waiting"
@@ -87,6 +107,27 @@ export function CommandValidationPanel({
     !executionOutcome?.executed &&
     (parsedCommand.confirmation_required || evaluation.isValid);
 
+  const showRecoveryBar = parsedCommand !== null && !executionOutcome?.executed;
+
+  const openEditor = () => {
+    setEditDraft(suggestedText ?? parsedCommand?.original_transcript ?? "");
+    setEditing(true);
+  };
+
+  const handleSubmitEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = editDraft.trim();
+    if (!cleaned) return;
+    setEditing(false);
+    onApplyEdit(cleaned);
+  };
+
+  const stageLatency = executionOutcome?.stage_latency_ms;
+  const arenaStepLatency =
+    stageLatency !== undefined && stageLatency !== null
+      ? Number((stageLatency.validate_ms + stageLatency.execute_ms).toFixed(1))
+      : null;
+
   return (
     <section className="vx-command-section" aria-labelledby="vx-validation-heading">
       <div className="vx-section-header">
@@ -98,7 +139,11 @@ export function CommandValidationPanel({
         </span>
       </div>
 
-      {parsedCommand && (suggestedText || canConfirmMockExecute) && (
+      <div className="vx-sr-live" role="status" aria-live="polite">
+        {recoveryAnnouncement ?? ""}
+      </div>
+
+      {parsedCommand && (suggestedText || canConfirmMockExecute || showRecoveryBar) && (
         <div className="vx-correction-box">
           {suggestedText && (
             <div className="vx-correction-copy">
@@ -112,21 +157,100 @@ export function CommandValidationPanel({
             </div>
           )}
 
-          {canConfirmMockExecute && (
-            <button
-              type="button"
-              className="vx-confirm-btn vx-confirm-primary"
-              onClick={onConfirmCorrection}
-              disabled={isBusy}
-            >
-              {parsedCommand.confirmation_required
-                ? "Confirm Interpretation"
-                : "Confirm & Execute"}
-            </button>
+          {editing ? (
+            <form className="vx-edit-cmd-form" onSubmit={handleSubmitEdit}>
+              <label className="vx-field-label" htmlFor="vx-edit-command-input">
+                Edit Command
+              </label>
+              <input
+                id="vx-edit-command-input"
+                type="text"
+                className="vx-text-input"
+                value={editDraft}
+                onChange={(e) => setEditDraft(e.target.value)}
+                maxLength={500}
+              />
+              <div className="vx-recovery-actions">
+                <button type="submit" className="vx-confirm-btn" disabled={!editDraft.trim() || isBusy}>
+                  Apply Edit
+                </button>
+                <button
+                  type="button"
+                  className="vx-reset-btn"
+                  onClick={() => setEditing(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="vx-recovery-actions" role="group" aria-label="Command recovery actions">
+              {canConfirmMockExecute && (
+                <button
+                  type="button"
+                  className="vx-confirm-btn vx-confirm-primary"
+                  onClick={onConfirmCorrection}
+                  disabled={isBusy}
+                >
+                  {parsedCommand.confirmation_required
+                    ? "Confirm Interpretation"
+                    : "Confirm & Execute"}
+                </button>
+              )}
+              {showRecoveryBar && (
+                <>
+                  <button
+                    type="button"
+                    className="vx-reset-btn"
+                    onClick={openEditor}
+                    disabled={isBusy}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    className="vx-reset-btn"
+                    onClick={onRepeatCommand}
+                    disabled={isBusy}
+                  >
+                    Repeat
+                  </button>
+                  <button
+                    type="button"
+                    className="vx-reset-btn"
+                    onClick={onRejectCommand}
+                    disabled={isBusy}
+                  >
+                    Reject
+                  </button>
+                </>
+              )}
+            </div>
           )}
+
           {correctionConfirmed && executionOutcome?.executed && (
-            <span className="vx-confirmed-pill">Executed</span>
+            <span className="vx-confirmed-pill">Executed (Simulated Mock Arena)</span>
           )}
+        </div>
+      )}
+
+      {alternatives.length > 0 && !executionOutcome?.executed && (
+        <div className="vx-alternatives-box" aria-label="Top recognition alternatives">
+          <span className="vx-field-label">Top Browser Alternatives (Click to Use)</span>
+          <div className="vx-alt-buttons">
+            {alternatives.map((alt) => (
+              <button
+                key={alt}
+                type="button"
+                className="vx-alt-pick-btn"
+                onClick={() => onSelectAlternative(alt)}
+                disabled={isBusy}
+                aria-label={`Use alternative: ${alt}`}
+              >
+                {alt}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
@@ -192,6 +316,13 @@ export function CommandValidationPanel({
           <p className="vx-val-reason">
             {executionOutcome ? executionOutcome.decision.overall_reason : evaluation.reason}
           </p>
+          {(asrLatencyMs !== null || parseLatencyMs !== null || arenaStepLatency !== null) && (
+            <p className="vx-latency-strip" aria-label="Per-stage pipeline latency">
+              Latency — ASR: {asrLatencyMs !== null ? `${asrLatencyMs.toFixed(0)} ms` : "--"} •{" "}
+              Parse: {parseLatencyMs !== null ? `${parseLatencyMs.toFixed(1)} ms` : "--"} •{" "}
+              Validate &amp; Arena: {arenaStepLatency !== null ? `${arenaStepLatency.toFixed(1)} ms` : "--"}
+            </p>
+          )}
           {pipelineError && (
             <p className="vx-val-reason vx-error-inline" role="alert">
               Pipeline sync error: {pipelineError}

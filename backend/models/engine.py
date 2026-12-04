@@ -85,6 +85,15 @@ class MockArenaState(BaseModel):
     action_history: List[ArenaActionRecord] = Field(default_factory=list)
 
 
+class StageLatencyMetrics(BaseModel):
+    """Per-stage processing latency in milliseconds across parse, validate, and Mock Arena."""
+
+    parse_ms: float = Field(default=0.0, ge=0.0)
+    validate_ms: float = Field(default=0.0, ge=0.0)
+    execute_ms: float = Field(default=0.0, ge=0.0)
+    total_ms: float = Field(default=0.0, ge=0.0)
+
+
 class ExecutionOutcome(BaseModel):
     """Outcome of routing a parsed command through Mock Arena or Advisory mode."""
 
@@ -94,6 +103,7 @@ class ExecutionOutcome(BaseModel):
     decision: DecisionResult
     records: List[ArenaActionRecord] = Field(default_factory=list)
     arena_state: Optional[MockArenaState] = None
+    stage_latency_ms: Optional[StageLatencyMetrics] = None
     message: str
 
 
