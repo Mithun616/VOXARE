@@ -1213,4 +1213,120 @@ describe("VOXARE Companion Dashboard", () => {
     );
     expect(screen.getByLabelText(/Per-stage pipeline latency/i)).toHaveTextContent(/Validate & Arena: 1\.3 ms/i);
   });
+
+  it("renders YOLO11s Vision panel, uploads screenshot, displays detections, and handles empty/error states", async () => {
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: vi.fn(() => "blob:mock-screenshot"),
+      revokeObjectURL: vi.fn(),
+    });
+
+    let detectMode: "success" | "empty" | "error" = "success";
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/health") || url.endsWith("/api/speech/engines") || url.endsWith("/api/arena/state")) {
+        return createMockFetch({ arenaElixir: 8 })(input);
+      }
+      if (url.endsWith("/api/vision/status")) {
+        return new Response(
+          JSON.stringify({
+            available: true,
+            model: "YOLO11s",
+            model_path: "models/yolo/best.onnx",
+            provider: "CPUExecutionProvider",
+            num_classes: 155,
+            input_size: [640, 640],
+            message: "YOLO11s ONNX ready (CPUExecutionProvider, 155 classes, 640x640).",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/api/vision/detect-cards")) {
+        if (detectMode === "error") {
+          return new Response(
+            JSON.stringify({
+              success: false,
+              model: "YOLO11s",
+              model_status: "model_missing",
+              image_width: 720,
+              image_height: 1600,
+              conf_threshold: 0.25,
+              iou_threshold: 0.45,
+              detections: [],
+              message: "YOLO11s ONNX model not found.",
+            }),
+            { status: 503 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            success: true,
+            model: "YOLO11s",
+            model_status: "ready",
+            image_width: 720,
+            image_height: 1600,
+            preprocess_ms: 6.1,
+            inference_ms: 42.3,
+            postprocess_ms: 4.5,
+            total_ms: 52.9,
+            conf_threshold: 0.25,
+            iou_threshold: 0.45,
+            detections:
+              detectMode === "empty"
+                ? []
+                : [
+                    {
+                      class_name: "mortar",
+                      class_id: 98,
+                      confidence: 0.6476,
+                      bbox: { x1: 6, y1: 0, x2: 719, y2: 536 },
+                    },
+                  ],
+            message:
+              detectMode === "empty"
+                ? "No objects detected above confidence threshold (0.25)."
+                : "Detected 1 object(s) at conf >= 0.25.",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+
+    render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /Vision \(YOLO11s\)/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Ready \(CPUExecutionProvider · 155 classes\)/i)).toBeInTheDocument();
+    });
+
+    const uploadInput = screen.getByLabelText(/Upload Clash Royale Screenshot/i);
+    const file = new File([new Uint8Array(64)], "screen.png", { type: "image/png" });
+    fireEvent.change(uploadInput, { target: { files: [file] } });
+
+    const runBtn = screen.getByRole("button", { name: /Run Detection/i });
+    fireEvent.click(runBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText("42.3 ms")).toBeInTheDocument();
+    });
+    expect(screen.getByRole("list", { name: /Detected classes/i })).toHaveTextContent("mortar");
+    expect(screen.getByText("64.8%")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /1 detected bounding boxes/i })).toBeInTheDocument();
+
+    // Empty detection state
+    detectMode = "empty";
+    fireEvent.click(runBtn);
+    await waitFor(() => {
+      expect(screen.getByText(/No objects detected above confidence threshold/i)).toBeInTheDocument();
+    });
+
+    // Error state when model returns 503
+    detectMode = "error";
+    fireEvent.click(runBtn);
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/YOLO11s ONNX model not found/i);
+    });
+  });
 });

@@ -71,3 +71,51 @@ class HudAnalysisResult(BaseModel):
     card_slots: List[CardSlotDetection] = Field(default_factory=list)
     card_identification_supported: bool = False
     limitations: List[str] = Field(default_factory=list)
+
+
+class BoundingBox(BaseModel):
+    """Pixel-space axis-aligned detection box in original screenshot coordinates."""
+
+    x1: int = Field(..., ge=0)
+    y1: int = Field(..., ge=0)
+    x2: int = Field(..., ge=0)
+    y2: int = Field(..., ge=0)
+
+
+class CardDetection(BaseModel):
+    """Single YOLO11s object/card detection output."""
+
+    class_name: str
+    class_id: int = Field(..., ge=0)
+    confidence: float = Field(..., ge=0.0, le=1.0)
+    bbox: BoundingBox
+
+
+class YoloModelStatusResponse(BaseModel):
+    """Availability and metadata summary for the local YOLO11s ONNX model."""
+
+    available: bool
+    model: str = "YOLO11s"
+    model_path: str
+    provider: str
+    num_classes: Optional[int] = None
+    input_size: Tuple[int, int] = (640, 640)
+    message: str
+
+
+class CardDetectionResponse(BaseModel):
+    """Structured response returned by POST /api/vision/detect-cards."""
+
+    success: bool
+    model: str = "YOLO11s"
+    model_status: str
+    image_width: int = Field(..., ge=0)
+    image_height: int = Field(..., ge=0)
+    preprocess_ms: float = Field(default=0.0, ge=0.0)
+    inference_ms: float = Field(default=0.0, ge=0.0)
+    postprocess_ms: float = Field(default=0.0, ge=0.0)
+    total_ms: float = Field(default=0.0, ge=0.0)
+    conf_threshold: float = Field(..., ge=0.0, le=1.0)
+    iou_threshold: float = Field(..., ge=0.0, le=1.0)
+    detections: List[CardDetection] = Field(default_factory=list)
+    message: str = ""

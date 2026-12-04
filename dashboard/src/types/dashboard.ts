@@ -4,7 +4,7 @@ export type VoiceCaptureState = "idle" | "listening" | "processing" | "error";
 
 export type VoiceMode = "transcribe" | "benchmark";
 
-export type WorkspaceView = "arena" | "benchmark";
+export type WorkspaceView = "arena" | "benchmark" | "vision";
 
 export type ArenaSurface = "arena" | "screenshot";
 
@@ -276,4 +276,44 @@ export interface HumanEvalLocaleRun {
   biasingApplied: boolean;
   failed: boolean;
   error: string | null;
+}
+
+export interface YoloBoundingBox {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export interface YoloCardDetection {
+  class_name: string;
+  class_id: number;
+  confidence: number;
+  bbox: YoloBoundingBox;
+}
+
+export interface YoloModelStatusResponse {
+  available: boolean;
+  model: string;
+  model_path: string;
+  provider: string;
+  num_classes: number | null;
+  input_size: [number, number];
+  message: string;
+}
+
+export interface CardDetectionResponse {
+  success: boolean;
+  model: string;
+  model_status: string;
+  image_width: number;
+  image_height: number;
+  preprocess_ms: number;
+  inference_ms: number;
+  postprocess_ms: number;
+  total_ms: number;
+  conf_threshold: number;
+  iou_threshold: number;
+  detections: YoloCardDetection[];
+  message: string;
 }

@@ -111,6 +111,16 @@ export function Header({
             >
               Benchmark (Vosk vs Whisper)
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={workspaceView === "vision"}
+              className={`vx-mode-tab ${workspaceView === "vision" ? "active" : ""}`}
+              onClick={() => onWorkspaceViewChange("vision")}
+              disabled={isVoiceBusy}
+            >
+              Vision (YOLO11s)
+            </button>
           </div>
 
           <div className="vx-mode-tabs vx-exec-mode-tabs" role="tablist" aria-label="Execution mode">

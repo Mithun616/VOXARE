@@ -4,6 +4,7 @@ import { BenchmarkView } from "./components/BenchmarkView";
 import { CommandValidationPanel } from "./components/CommandValidationPanel";
 import { Header } from "./components/Header";
 import { MockArenaStage } from "./components/MockArenaStage";
+import { VisionPanel } from "./components/VisionPanel";
 import { VoiceCommandPanel } from "./components/VoiceCommandPanel";
 import {
   BATTLEFIELD_REFERENCE_REGIONS,
@@ -33,6 +34,7 @@ import type {
   TranscriptionResponse,
   VoiceCaptureState,
   WorkspaceView,
+  YoloModelStatusResponse,
 } from "./types/dashboard";
 import {
   type AudioInputDeviceOption,
@@ -67,6 +69,7 @@ export function App() {
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("checking");
   const [healthInfo, setHealthInfo] = useState<HealthResponse | null>(null);
   const [enginesInfo, setEnginesInfo] = useState<SpeechEnginesResponse | null>(null);
+  const [visionStatus, setVisionStatus] = useState<YoloModelStatusResponse | null>(null);
   const [lastChecked, setLastChecked] = useState<string | null>(null);
 
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>("arena");
@@ -218,12 +221,16 @@ export function App() {
         setHealthInfo(data);
         setLastChecked(currentTimeString());
 
-        const [enginesRes, arenaRes] = await Promise.all([
+        const [enginesRes, arenaRes, visionRes] = await Promise.all([
           fetch(`${apiBase}/api/speech/engines`, {
             method: "GET",
             signal: controller.signal,
           }).catch(() => null),
           fetch(`${apiBase}/api/arena/state`, {
+            method: "GET",
+            signal: controller.signal,
+          }).catch(() => null),
+          fetch(`${apiBase}/api/vision/status`, {
             method: "GET",
             signal: controller.signal,
           }).catch(() => null),
@@ -236,6 +243,10 @@ export function App() {
         if (arenaRes?.ok) {
           const arenaPayload = (await arenaRes.json()) as MockArenaState;
           setArenaState(arenaPayload);
+        }
+        if (visionRes?.ok) {
+          const visionPayload = (await visionRes.json()) as YoloModelStatusResponse;
+          setVisionStatus(visionPayload);
         }
 
         if (logResult) {
@@ -1023,7 +1034,7 @@ export function App() {
               </div>
             </aside>
           </main>
-        ) : (
+        ) : workspaceView === "benchmark" ? (
           <main id="vx-main" className="vx-benchmark-workspace">
             <BenchmarkView
               captureState={captureState}
@@ -1047,6 +1058,15 @@ export function App() {
               onStopRecording={() => void handleStopRecording()}
               onRunWebSpeechLocaleEval={handleRunWebSpeechLocaleEval}
               onClearHumanEvalRuns={() => setHumanEvalRuns([])}
+            />
+          </main>
+        ) : (
+          <main id="vx-main" className="vx-benchmark-workspace">
+            <VisionPanel
+              backendStatus={backendStatus}
+              visionStatus={visionStatus}
+              scenarios={SAMPLE_SCENARIOS}
+              onLogEvent={(msg) => appendEvent("vision", msg)}
             />
           </main>
         )}

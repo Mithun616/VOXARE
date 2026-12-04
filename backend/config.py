@@ -53,6 +53,13 @@ class Settings:
     faster_whisper_device: str = os.getenv("VOXARE_WHISPER_DEVICE", "auto")
     faster_whisper_compute_type: str = os.getenv("VOXARE_WHISPER_COMPUTE_TYPE", "auto")
 
+    # Local YOLO11s ONNX object-detection model (kept outside Git under /models/yolo/)
+    yolo_model_path: Path = Path(
+        os.getenv("VOXARE_YOLO_MODEL_PATH", str(PROJECT_ROOT / "models" / "yolo" / "best.onnx"))
+    )
+    yolo_default_conf_threshold: float = float(os.getenv("VOXARE_YOLO_CONF_THRESHOLD", "0.25"))
+    yolo_default_iou_threshold: float = float(os.getenv("VOXARE_YOLO_IOU_THRESHOLD", "0.45"))
+
     # Local personal voice benchmark dataset (ignored in Git)
     benchmark_audio_dir: Path = Path(
         os.getenv(
