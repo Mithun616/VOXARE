@@ -4,6 +4,8 @@ export type VoiceCaptureState = "idle" | "listening" | "processing" | "error";
 
 export type VoiceMode = "transcribe" | "benchmark";
 
+export type ExecutionMode = "mock_arena" | "advisory_only";
+
 export type SpeechEngineStatus = "ready" | "model_missing" | "engine_unavailable" | "unknown";
 
 export interface HealthResponse {
@@ -163,5 +165,61 @@ export interface ActivityEvent {
   id: string;
   timestamp: string;
   category: "system" | "voice" | "validation" | "vision";
+  message: string;
+}
+
+export interface ActionValidationDetail {
+  step_index: number;
+  action: "deploy" | "save_elixir" | "unknown";
+  card: string | null;
+  card_cost: number | null;
+  target_type: "bridge" | "lane" | "tower" | "middle" | "unknown";
+  target_side: "left" | "right" | "center" | "unknown";
+  valid: boolean;
+  reason: string;
+  projected_elixir_after: number | null;
+}
+
+export interface DecisionResult {
+  valid: boolean;
+  execution_mode: ExecutionMode;
+  stale_state: boolean;
+  confirmation_required: boolean;
+  overall_reason: string;
+  action_details: ActionValidationDetail[];
+  projected_elixir: number;
+}
+
+export interface ArenaActionRecord {
+  action_id: number;
+  timestamp_utc: string;
+  mode: ExecutionMode;
+  card: string | null;
+  card_cost: number;
+  target_type: "bridge" | "lane" | "tower" | "middle" | "unknown";
+  target_side: "left" | "right" | "center" | "unknown";
+  status: string;
+  message: string;
+}
+
+export interface MockArenaState {
+  hand: string[];
+  next_card: string;
+  deck_cycle: string[];
+  elixir: number;
+  max_elixir: number;
+  enemy_left_princess_down: boolean;
+  enemy_right_princess_down: boolean;
+  updated_at_ms: number;
+  action_history: ArenaActionRecord[];
+}
+
+export interface ExecutionOutcome {
+  execution_mode: ExecutionMode;
+  executed: boolean;
+  blocked_by_safety_policy: boolean;
+  decision: DecisionResult;
+  records: ArenaActionRecord[];
+  arena_state: MockArenaState | null;
   message: string;
 }

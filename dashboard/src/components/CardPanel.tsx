@@ -3,17 +3,21 @@ import type { SampleScenario } from "../types/dashboard";
 interface CardPanelProps {
   scenario: SampleScenario;
   activeCardName: string;
+  isMockArena?: boolean;
 }
 
-export function CardPanel({ scenario, activeCardName }: CardPanelProps) {
+export function CardPanel({ scenario, activeCardName, isMockArena = false }: CardPanelProps) {
   const elixirPercent = Math.round((scenario.elixir / scenario.maxElixir) * 100);
-  const pips = Array.from({ length: scenario.maxElixir }, (_, index) => index < scenario.elixir);
+  const wholePips = Math.floor(scenario.elixir);
+  const pips = Array.from({ length: scenario.maxElixir }, (_, index) => index < wholePips);
+  const badgeLabel = isMockArena ? "Mock Arena" : "Sample Data";
+  const elixirTitle = isMockArena ? "Mock Arena Elixir" : "Sample Elixir";
 
   return (
     <div className="vx-cards-block">
       <div className="vx-elixir-box">
         <div className="vx-elixir-head">
-          <span className="vx-field-label">Sample Elixir</span>
+          <span className="vx-field-label">{elixirTitle}</span>
           <span className="vx-elixir-value">
             {scenario.elixir}/{scenario.maxElixir}
           </span>
@@ -21,9 +25,9 @@ export function CardPanel({ scenario, activeCardName }: CardPanelProps) {
         <div
           className="vx-elixir-pips"
           role="progressbar"
-          aria-label="Sample elixir level"
+          aria-label={elixirTitle}
           aria-valuenow={elixirPercent}
-          aria-valuetext={`${scenario.elixir} of ${scenario.maxElixir} sample elixir`}
+          aria-valuetext={`${scenario.elixir} of ${scenario.maxElixir} ${elixirTitle.toLowerCase()}`}
           aria-valuemin={0}
           aria-valuemax={100}
         >
@@ -58,7 +62,9 @@ export function CardPanel({ scenario, activeCardName }: CardPanelProps) {
       </div>
 
       <div className="vx-next-row">
-        <span className="vx-tag vx-tag-warn">Sample Data</span>
+        <span className={`vx-tag ${isMockArena ? "vx-tag-cyan" : "vx-tag-warn"}`}>
+          {badgeLabel}
+        </span>
         <span className="vx-next-card">
           Next: <strong>{scenario.nextCard.name}</strong> ({scenario.nextCard.elixirCost})
         </span>

@@ -1140,3 +1140,81 @@ body {
   color: var(--accent-purple);
   white-space: nowrap;
 }
+
+.vx-arena-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.vx-arena-controls .vx-mode-tabs {
+  flex: 1 1 auto;
+  margin-bottom: 0;
+}
+
+.vx-reset-btn {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-cyan);
+  background: rgba(34, 211, 238, 0.1);
+  color: #cffafe;
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vx-reset-btn:hover:not(:disabled) {
+  border-color: var(--accent-cyan);
+  background: rgba(34, 211, 238, 0.18);
+}
+
+.vx-reset-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.vx-mode-tab,
+.vx-confirm-btn,
+.vx-refresh-btn {
+  min-height: 36px;
+}
+
+.vx-error-inline {
+  color: var(--accent-red);
+  margin-top: 4px;
+}
+
+@media (max-width: 390px) {
+  .vx-companion-frame {
+    padding: 6px 4px 14px;
+  }
+
+  .vx-context-split {
+    grid-template-columns: 1fr;
+  }
+
+  .vx-bench-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (min-width: 768px) {
+  .vx-companion-shell {
+    max-width: 420px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

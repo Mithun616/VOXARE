@@ -1,11 +1,67 @@
 import type {
   ActivityEvent,
   CommandParseResponse,
+  MockArenaState,
   ParsedAction,
   ReferenceRegion,
+  SampleCard,
   SampleScenario,
   ValidationEvaluation,
 } from "../types/dashboard";
+
+const CARD_META_MAP: Record<string, { elixirCost: number; category: "Troop" | "Spell" }> = {
+  Arrows: { elixirCost: 3, category: "Spell" },
+  Fireball: { elixirCost: 4, category: "Spell" },
+  Zap: { elixirCost: 2, category: "Spell" },
+  "Goblin Barrel": { elixirCost: 3, category: "Spell" },
+  Giant: { elixirCost: 5, category: "Troop" },
+  Minions: { elixirCost: 3, category: "Troop" },
+  Musketeer: { elixirCost: 4, category: "Troop" },
+  Knight: { elixirCost: 3, category: "Troop" },
+  Archers: { elixirCost: 3, category: "Troop" },
+  Valkyrie: { elixirCost: 4, category: "Troop" },
+  "Mini P.E.K.K.A": { elixirCost: 4, category: "Troop" },
+  "Hog Rider": { elixirCost: 4, category: "Troop" },
+  "Baby Dragon": { elixirCost: 4, category: "Troop" },
+  "Skeleton Army": { elixirCost: 3, category: "Troop" },
+  Wizard: { elixirCost: 5, category: "Troop" },
+  Prince: { elixirCost: 5, category: "Troop" },
+  Witch: { elixirCost: 5, category: "Troop" },
+  "P.E.K.K.A": { elixirCost: 7, category: "Troop" },
+  Balloon: { elixirCost: 5, category: "Troop" },
+  Bomber: { elixirCost: 2, category: "Troop" },
+  Goblins: { elixirCost: 2, category: "Troop" },
+  "Spear Goblins": { elixirCost: 2, category: "Troop" },
+  Cannon: { elixirCost: 3, category: "Troop" },
+  Tombstone: { elixirCost: 3, category: "Troop" },
+  "Goblin Hut": { elixirCost: 5, category: "Troop" },
+};
+
+function toSampleCard(name: string, slotIndex: number): SampleCard {
+  const meta = CARD_META_MAP[name] ?? { elixirCost: 3, category: "Troop" as const };
+  return {
+    slotIndex,
+    name,
+    elixirCost: meta.elixirCost,
+    category: meta.category,
+  };
+}
+
+export function buildScenarioFromArenaState(
+  arena: MockArenaState,
+  baseScenario: SampleScenario
+): SampleScenario {
+  return {
+    ...baseScenario,
+    id: "mock-arena-live",
+    label: `VOXARE Mock Arena (${arena.elixir.toFixed(1)} Elixir)`,
+    elixir: Number(arena.elixir.toFixed(1)),
+    maxElixir: Number(arena.max_elixir),
+    cards: arena.hand.map((cardName, idx) => toSampleCard(cardName, idx + 1)),
+    nextCard: toSampleCard(arena.next_card, 0),
+    notes: "Stateful in-memory VOXARE Mock Arena (safe simulation; live Clash Royale untouched).",
+  };
+}
 
 /**
  * Manual Stage 1 reference regions measured from 720x1600 Clash Royale screenshots

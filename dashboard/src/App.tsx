@@ -9,6 +9,7 @@ import {
   BATTLEFIELD_REFERENCE_REGIONS,
   INITIAL_ACTIVITY_LOG,
   SAMPLE_SCENARIOS,
+  buildScenarioFromArenaState,
   evaluateParsedCommand,
 } from "./data/sampleData";
 import type {
@@ -16,7 +17,10 @@ import type {
   BackendStatus,
   BenchmarkResponse,
   CommandParseResponse,
+  ExecutionMode,
+  ExecutionOutcome,
   HealthResponse,
+  MockArenaState,
   SpeechEnginesResponse,
   TranscriptionResponse,
   VoiceCaptureState,
@@ -33,6 +37,11 @@ export function App() {
   const [healthInfo, setHealthInfo] = useState<HealthResponse | null>(null);
   const [enginesInfo, setEnginesInfo] = useState<SpeechEnginesResponse | null>(null);
   const [lastChecked, setLastChecked] = useState<string | null>(null);
+
+  const [executionMode, setExecutionMode] = useState<ExecutionMode>("mock_arena");
+  const [arenaState, setArenaState] = useState<MockArenaState | null>(null);
+  const [executionOutcome, setExecutionOutcome] = useState<ExecutionOutcome | null>(null);
+  const [pipelineError, setPipelineError] = useState<string | null>(null);
 
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>(SAMPLE_SCENARIOS[0].id);
   const [voiceMode, setVoiceMode] = useState<VoiceMode>("transcribe");
@@ -57,9 +66,19 @@ export function App() {
     [selectedScenarioId]
   );
 
+  const isUsingMockArena = executionMode === "mock_arena" && arenaState !== null;
+
+  const displayScenario = useMemo(
+    () =>
+      isUsingMockArena && arenaState
+        ? buildScenarioFromArenaState(arenaState, activeScenario)
+        : activeScenario,
+    [isUsingMockArena, arenaState, activeScenario]
+  );
+
   const validation = useMemo(
-    () => evaluateParsedCommand(parsedCommand, activeScenario, correctionConfirmed),
-    [parsedCommand, activeScenario, correctionConfirmed]
+    () => evaluateParsedCommand(parsedCommand, displayScenario, correctionConfirmed),
+    [parsedCommand, displayScenario, correctionConfirmed]
   );
 
   const appendEvent = useCallback(
@@ -99,13 +118,24 @@ export function App() {
         setHealthInfo(data);
         setLastChecked(currentTimeString());
 
-        const enginesRes = await fetch(`${apiBase}/api/speech/engines`, {
-          method: "GET",
-          signal: controller.signal,
-        });
-        if (enginesRes.ok) {
+        const [enginesRes, arenaRes] = await Promise.all([
+          fetch(`${apiBase}/api/speech/engines`, {
+            method: "GET",
+            signal: controller.signal,
+          }).catch(() => null),
+          fetch(`${apiBase}/api/arena/state`, {
+            method: "GET",
+            signal: controller.signal,
+          }).catch(() => null),
+        ]);
+
+        if (enginesRes?.ok) {
           const enginesPayload = (await enginesRes.json()) as SpeechEnginesResponse;
           setEnginesInfo(enginesPayload);
+        }
+        if (arenaRes?.ok) {
+          const arenaPayload = (await arenaRes.json()) as MockArenaState;
+          setArenaState(arenaPayload);
         }
 
         if (logResult) {
@@ -140,6 +170,63 @@ export function App() {
     };
   }, [checkBackendHealth]);
 
+  const executeThroughPipeline = useCallback(
+    async (
+      transcript: string,
+      asrConfidence: number | null,
+      confirmProposed: boolean
+    ): Promise<ExecutionOutcome | null> => {
+      const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
+      setPipelineError(null);
+
+      const externalState =
+        executionMode === "advisory_only"
+          ? {
+              hand: activeScenario.cards.map((c) => c.name),
+              next_card: activeScenario.nextCard.name,
+              elixir: activeScenario.elixir,
+              captured_at_ms: Date.now(),
+              max_age_ms: 5000,
+              source: `sample:${activeScenario.id}`,
+            }
+          : null;
+
+      try {
+        const res = await fetch(`${apiBase}/api/pipeline/execute`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            transcript,
+            asr_confidence: asrConfidence,
+            execution_mode: executionMode,
+            confirm_proposed: confirmProposed,
+            external_state: externalState,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error(`Pipeline execution check failed (HTTP ${res.status})`);
+        }
+        const outcome = (await res.json()) as ExecutionOutcome;
+        setExecutionOutcome(outcome);
+        if (outcome.arena_state) {
+          setArenaState(outcome.arena_state);
+        }
+        appendEvent(
+          "validation",
+          outcome.executed
+            ? `Mock Arena executed: ${outcome.message}`
+            : `Pipeline (${outcome.execution_mode}): ${outcome.message}`
+        );
+        return outcome;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Pipeline request failed.";
+        setPipelineError(msg);
+        return null;
+      }
+    },
+    [executionMode, activeScenario, appendEvent]
+  );
+
   const parseTranscriptWithBackend = useCallback(
     async (transcript: string, asrConfidence: number | null = null) => {
       const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
@@ -154,10 +241,45 @@ export function App() {
       const parsed = (await res.json()) as CommandParseResponse;
       setParsedCommand(parsed);
       setCorrectionConfirmed(false);
+      await executeThroughPipeline(transcript, asrConfidence, false);
       return parsed;
     },
-    []
+    [executeThroughPipeline]
   );
+
+  const handleResetArena = async () => {
+    const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
+    setPipelineError(null);
+    try {
+      const res = await fetch(`${apiBase}/api/arena/reset`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) {
+        throw new Error(`Arena reset failed (HTTP ${res.status})`);
+      }
+      const resetState = (await res.json()) as MockArenaState;
+      setArenaState(resetState);
+      setExecutionOutcome(null);
+      appendEvent("system", "Reset VOXARE Mock Arena to initial 8.0 Elixir hand.");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to reset Mock Arena.";
+      setPipelineError(msg);
+    }
+  };
+
+  const handleModeSwitch = (nextMode: ExecutionMode) => {
+    setExecutionMode(nextMode);
+    setExecutionOutcome(null);
+    setPipelineError(null);
+    appendEvent(
+      "system",
+      nextMode === "mock_arena"
+        ? "Switched to Mock Arena simulation mode (live Clash Royale remains untouched)."
+        : "Switched to Advisory Only read-only mode (no game or arena state mutation)."
+    );
+  };
 
   const handleStartRecording = async () => {
     setVoiceError(null);
@@ -216,7 +338,6 @@ export function App() {
         const bench = (await response.json()) as BenchmarkResponse;
         setBenchmarkResult(bench);
 
-        // Pick the first non-empty transcript to feed into the command parser preview.
         const primaryHit = bench.results.find((r) => r.raw_transcript.trim()) ?? bench.results[0];
         const rawText = primaryHit?.raw_transcript ?? "";
         setRecognizedText(rawText);
@@ -228,11 +349,11 @@ export function App() {
           appendEvent("validation", `Parsed status=${parsed.status} for "${rawText}"`);
         } else {
           setParsedCommand(null);
+          setExecutionOutcome(null);
         }
         return;
       }
 
-      // Standard single-engine transcription mode
       let response: Response;
       try {
         response = await fetch(`${apiBase}/api/speech/transcribe`, {
@@ -263,6 +384,7 @@ export function App() {
       if (payload.status === "no_speech_detected" || !payload.text.trim()) {
         setRecognizedText("");
         setParsedCommand(null);
+        setExecutionOutcome(null);
         setCaptureState("idle");
         setVoiceError(payload.message);
         appendEvent("voice", `No speech detected (${durationSeconds.toFixed(2)}s clip).`);
@@ -298,6 +420,13 @@ export function App() {
   const handleConfirmCorrection = () => {
     setCorrectionConfirmed(true);
     appendEvent("validation", "User confirmed proposed transcript interpretation.");
+    if (parsedCommand?.original_transcript) {
+      void executeThroughPipeline(
+        parsedCommand.original_transcript,
+        parsedCommand.asr_confidence ?? null,
+        true
+      );
+    }
   };
 
   return (
@@ -333,11 +462,15 @@ export function App() {
             onStopRecording={() => void handleStopRecording()}
           />
 
-          <section className="vx-panel">
+          <section className="vx-panel" aria-labelledby="vx-context-heading">
             <div className="vx-panel-header">
               <div className="vx-panel-heading">
-                <h2 className="vx-panel-title">Game Context</h2>
-                <span className="vx-tag vx-tag-cyan">Sample + Ref</span>
+                <h2 id="vx-context-heading" className="vx-panel-title">
+                  Game Context
+                </h2>
+                <span className="vx-tag vx-tag-cyan">
+                  {isUsingMockArena ? "Mock Arena" : "Sample + Ref"}
+                </span>
               </div>
 
               <select
@@ -354,22 +487,62 @@ export function App() {
               </select>
             </div>
 
+            <div className="vx-arena-controls">
+              <div className="vx-mode-tabs" role="tablist" aria-label="Execution mode">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={executionMode === "mock_arena"}
+                  className={`vx-mode-tab ${executionMode === "mock_arena" ? "active" : ""}`}
+                  onClick={() => handleModeSwitch("mock_arena")}
+                >
+                  Mock Arena (Execute)
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={executionMode === "advisory_only"}
+                  className={`vx-mode-tab ${executionMode === "advisory_only" ? "active" : ""}`}
+                  onClick={() => handleModeSwitch("advisory_only")}
+                >
+                  Advisory Only (Read-Only)
+                </button>
+              </div>
+              {executionMode === "mock_arena" && (
+                <button
+                  type="button"
+                  className="vx-reset-btn"
+                  onClick={() => void handleResetArena()}
+                  disabled={backendStatus !== "connected"}
+                >
+                  Reset Arena
+                </button>
+              )}
+            </div>
+
             <div className="vx-context-split">
               <BattlefieldPanel
-                scenario={activeScenario}
+                scenario={displayScenario}
                 regions={BATTLEFIELD_REFERENCE_REGIONS}
                 highlightedRegionId={validation.targetRegionId}
                 isCommandValid={validation.isValid}
                 compact
               />
 
-              <CardPanel scenario={activeScenario} activeCardName={validation.cardName} />
+              <CardPanel
+                scenario={displayScenario}
+                activeCardName={validation.cardName}
+                isMockArena={isUsingMockArena}
+              />
             </div>
           </section>
 
           <CommandValidationPanel
             parsedCommand={parsedCommand}
             evaluation={validation}
+            executionMode={executionMode}
+            executionOutcome={executionOutcome}
+            pipelineError={pipelineError}
             correctionConfirmed={correctionConfirmed}
             onConfirmCorrection={handleConfirmCorrection}
           />

@@ -1,8 +1,16 @@
-import type { CommandParseResponse, ValidationEvaluation } from "../types/dashboard";
+import type {
+  CommandParseResponse,
+  ExecutionMode,
+  ExecutionOutcome,
+  ValidationEvaluation,
+} from "../types/dashboard";
 
 interface CommandValidationPanelProps {
   parsedCommand: CommandParseResponse | null;
   evaluation: ValidationEvaluation;
+  executionMode: ExecutionMode;
+  executionOutcome: ExecutionOutcome | null;
+  pipelineError: string | null;
   correctionConfirmed: boolean;
   onConfirmCorrection: () => void;
 }
@@ -10,10 +18,14 @@ interface CommandValidationPanelProps {
 export function CommandValidationPanel({
   parsedCommand,
   evaluation,
+  executionMode,
+  executionOutcome,
+  pipelineError,
   correctionConfirmed,
   onConfirmCorrection,
 }: CommandValidationPanelProps) {
-  const badgeClass = !evaluation.hasCommand
+  let displayStatus: string = evaluation.statusLabel;
+  let badgeClass = !evaluation.hasCommand
     ? "is-waiting"
     : evaluation.statusLabel === "NEEDS CONFIRMATION"
       ? "is-warn"
@@ -21,15 +33,35 @@ export function CommandValidationPanel({
         ? "is-valid"
         : "is-invalid";
 
+  if (executionOutcome) {
+    if (executionOutcome.executed) {
+      displayStatus = "EXECUTED (MOCK ARENA)";
+      badgeClass = "is-valid";
+    } else if (executionOutcome.blocked_by_safety_policy) {
+      displayStatus = "ADVISORY ONLY (READ-ONLY)";
+      badgeClass = "is-warn";
+    } else if (executionOutcome.decision.confirmation_required) {
+      displayStatus = "NEEDS CONFIRMATION";
+      badgeClass = "is-warn";
+    } else if (!executionOutcome.decision.valid) {
+      displayStatus = "REJECTED";
+      badgeClass = "is-invalid";
+    }
+  }
+
   return (
     <section className="vx-panel" aria-labelledby="vx-validation-heading">
       <div className="vx-panel-header">
         <div className="vx-panel-heading">
-          <h2 id="vx-validation-heading" className="vx-panel-title">Command &amp; Intent</h2>
-          <span className="vx-tag vx-tag-purple">Deterministic Parser</span>
+          <h2 id="vx-validation-heading" className="vx-panel-title">
+            Command &amp; Decision
+          </h2>
+          <span className="vx-tag vx-tag-purple">
+            {executionMode === "mock_arena" ? "Mock Arena" : "Advisory Only"}
+          </span>
         </div>
         <span className={`vx-validation-badge ${badgeClass}`} role="status" aria-live="polite">
-          {evaluation.statusLabel}
+          {displayStatus}
         </span>
       </div>
 
@@ -105,9 +137,26 @@ export function CommandValidationPanel({
         </div>
 
         <div className="vx-val-item vx-suggested-box">
-          <span className="vx-field-label">Advisory Preview (Not Executed)</span>
-          <p className="vx-val-suggested">{evaluation.suggestedAction}</p>
-          <p className="vx-val-reason">{evaluation.reason}</p>
+          <span className="vx-field-label">
+            {executionOutcome
+              ? executionOutcome.executed
+                ? "Mock Arena Execution Outcome"
+                : executionOutcome.blocked_by_safety_policy
+                  ? "Advisory Policy Gate (Read-Only)"
+                  : "Decision Engine Validation"
+              : "Advisory Preview (Not Executed)"}
+          </span>
+          <p className="vx-val-suggested">
+            {executionOutcome ? executionOutcome.message : evaluation.suggestedAction}
+          </p>
+          <p className="vx-val-reason">
+            {executionOutcome ? executionOutcome.decision.overall_reason : evaluation.reason}
+          </p>
+          {pipelineError && (
+            <p className="vx-val-reason vx-error-inline" role="alert">
+              Pipeline sync error: {pipelineError}
+            </p>
+          )}
         </div>
       </div>
     </section>
