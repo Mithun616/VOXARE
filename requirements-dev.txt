@@ -1,0 +1,9 @@
+# Development, linting, type-checking, security audit, and test coverage tools
+# Install after requirements.txt:
+#   pip install -r requirements-dev.txt
+
+ruff>=0.8.0
+mypy>=1.13.0
+pytest-cov>=6.0.0
+pip-audit>=2.7.0
+hypothesis>=6.115.0

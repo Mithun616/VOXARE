@@ -2,11 +2,11 @@
 
 import io
 import json
-from pathlib import Path
 import struct
 import sys
 import types
 import wave
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -68,7 +68,10 @@ class _StubRecognizer(SpeechRecognizer):
 
 def test_compute_wer_scoring() -> None:
     """compute_wer should score exact matches, substitutions, and empty cases accurately."""
-    assert compute_wer("Play Fireball near the left bridge.", "play fireball near the left bridge") == 0.0
+    assert (
+        compute_wer("Play Fireball near the left bridge.", "play fireball near the left bridge")
+        == 0.0
+    )
     # 2 word substitutions out of 6 -> 2/6 = 0.3333
     wer_sub = compute_wer(
         "Play Fireball near the left bridge",
@@ -117,7 +120,9 @@ def test_faster_whisper_mocked_transcription_and_cpu_fallback(tmp_path: Path, mo
             self.text = text
 
     class _FakeWhisperModel:
-        def __init__(self, model_size_or_path: str, device: str, compute_type: str, **kwargs) -> None:
+        def __init__(
+            self, model_size_or_path: str, device: str, compute_type: str, **kwargs
+        ) -> None:
             init_calls.append((device, compute_type))
             if device == "cuda":
                 raise RuntimeError("CUDA runtime unavailable")
@@ -160,7 +165,9 @@ def test_faster_whisper_mocked_transcription_and_cpu_fallback(tmp_path: Path, mo
 def test_benchmark_service_scores_and_preserves_raw_transcripts(tmp_path: Path) -> None:
     """Sequential benchmark should preserve raw outputs, score WER, and optionally save WAV."""
     vosk_stub = _StubRecognizer("vosk", transcript="Play Fireball near the lift the blood")
-    whisper_stub = _StubRecognizer("faster-whisper", transcript="Play Fireball near the left bridge.")
+    whisper_stub = _StubRecognizer(
+        "faster-whisper", transcript="Play Fireball near the left bridge."
+    )
 
     service = SpeechBenchmarkService(
         vosk_recognizer=vosk_stub,

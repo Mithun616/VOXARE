@@ -13,7 +13,6 @@ from backend.vision.battlefield_preview import (
 )
 from backend.vision.screenshot_loader import get_image_dimensions, load_image
 
-
 TARGET_SCREENSHOTS = [
     "game_screen_01.png",
     "game_screen_02.png",

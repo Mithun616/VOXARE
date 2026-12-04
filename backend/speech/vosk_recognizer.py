@@ -3,31 +3,86 @@
 import json
 import logging
 import os
-from pathlib import Path
+import threading
 import time
+from pathlib import Path
 from typing import List, Optional
 
 from backend.config import settings
 from backend.models.speech import SpeechEngineStatus, SpeechHealthResponse
 from backend.speech.base import (
+    TARGET_SAMPLE_RATE,
     SpeechEngineUnavailableError,
     SpeechModelNotFoundError,
     SpeechRecognizer,
-    TARGET_SAMPLE_RATE,
 )
-
 
 logger = logging.getLogger(__name__)
 
 # Optional Clash Royale phrase grammar used only when VOXARE_VOSK_GRAMMAR=true.
 CLASH_ROYALE_GRAMMAR_PHRASES: tuple[str, ...] = (
-    "play", "deploy", "drop", "place", "use", "put", "send", "cast",
-    "save", "some", "elixir", "hold", "wait", "then", "and", "near", "at", "in", "on", "behind", "the",
-    "fireball", "valkyrie", "knight", "archers", "giant", "minions", "musketeer", "arrows",
-    "mini", "pekka", "hog", "rider", "baby", "dragon", "skeleton", "army", "zap", "goblin", "barrel",
-    "wizard", "prince", "witch", "balloon", "bomber", "cannon", "tombstone", "goblins", "spear",
-    "left", "right", "middle", "center", "bridge", "lane", "tower", "king", "princess",
-    "um", "uh", "please", "[unk]",
+    "play",
+    "deploy",
+    "drop",
+    "place",
+    "use",
+    "put",
+    "send",
+    "cast",
+    "save",
+    "some",
+    "elixir",
+    "hold",
+    "wait",
+    "then",
+    "and",
+    "near",
+    "at",
+    "in",
+    "on",
+    "behind",
+    "the",
+    "fireball",
+    "valkyrie",
+    "knight",
+    "archers",
+    "giant",
+    "minions",
+    "musketeer",
+    "arrows",
+    "mini",
+    "pekka",
+    "hog",
+    "rider",
+    "baby",
+    "dragon",
+    "skeleton",
+    "army",
+    "zap",
+    "goblin",
+    "barrel",
+    "wizard",
+    "prince",
+    "witch",
+    "balloon",
+    "bomber",
+    "cannon",
+    "tombstone",
+    "goblins",
+    "spear",
+    "left",
+    "right",
+    "middle",
+    "center",
+    "bridge",
+    "lane",
+    "tower",
+    "king",
+    "princess",
+    "um",
+    "uh",
+    "please",
+    "[unk]",
 )
 
 
@@ -72,15 +127,18 @@ class VoskSpeechRecognizer(SpeechRecognizer):
     ) -> None:
         self._configured_dir = model_dir or settings.vosk_model_dir
         if use_gaming_grammar is None:
-            self._use_gaming_grammar = (
-                os.getenv("VOXARE_VOSK_GRAMMAR", "false").lower() in {"1", "true", "yes"}
-            )
+            self._use_gaming_grammar = os.getenv("VOXARE_VOSK_GRAMMAR", "false").lower() in {
+                "1",
+                "true",
+                "yes",
+            }
         else:
             self._use_gaming_grammar = use_gaming_grammar
         self._model = None
         self._loaded_model_path: Optional[Path] = None
         self._last_model_load_ms: Optional[float] = None
         self._last_confidence: Optional[float] = None
+        self._lock = threading.Lock()
 
     @property
     def last_model_load_ms(self) -> Optional[float]:
@@ -158,12 +216,16 @@ class VoskSpeechRecognizer(SpeechRecognizer):
                 "See README.md for offline model setup instructions."
             )
 
-        if self._model is None or self._loaded_model_path != resolved:
-            started = time.perf_counter()
-            vosk.SetLogLevel(-1)
-            self._model = vosk.Model(str(resolved))
-            self._loaded_model_path = resolved
-            self._last_model_load_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        with self._lock:
+            if self._model is None or self._loaded_model_path != resolved:
+                started = time.perf_counter()
+                vosk.SetLogLevel(-1)
+                self._model = vosk.Model(str(resolved))
+                self._loaded_model_path = resolved
+                self._last_model_load_ms = round((time.perf_counter() - started) * 1000.0, 2)
+                logger.info(
+                    "Loaded Vosk model '%s' in %.2f ms", resolved.name, self._last_model_load_ms
+                )
 
         return vosk, self._model
 
@@ -202,7 +264,5 @@ class VoskSpeechRecognizer(SpeechRecognizer):
                 _collect(recognizer.Result())
 
         _collect(recognizer.FinalResult())
-        self._last_confidence = (
-            round(sum(word_confs) / len(word_confs), 3) if word_confs else None
-        )
+        self._last_confidence = round(sum(word_confs) / len(word_confs), 3) if word_confs else None
         return " ".join(segments).strip()

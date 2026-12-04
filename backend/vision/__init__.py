@@ -7,6 +7,7 @@ from backend.vision.battlefield_analyzer import (
     render_battlefield_analysis,
     validate_battlefield_image,
 )
+from backend.vision.hud_analyzer import analyze_hud_image, analyze_hud_screenshot
 from backend.vision.screenshot_loader import (
     SUPPORTED_IMAGE_EXTENSIONS,
     ScreenshotLoadError,
@@ -29,6 +30,8 @@ __all__ = [
     "UnsupportedImageError",
     "analyze_battlefield_image",
     "analyze_battlefield_screenshot",
+    "analyze_hud_image",
+    "analyze_hud_screenshot",
     "generate_stage2_analysis_previews",
     "get_image_dimensions",
     "inspect_screenshot",

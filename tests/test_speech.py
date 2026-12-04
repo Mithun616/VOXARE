@@ -1,9 +1,9 @@
 """Tests for Milestone 2 offline speech recognition service and FastAPI endpoints."""
 
 import io
-from pathlib import Path
 import struct
 import wave
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -87,19 +87,19 @@ def test_decode_and_validate_wav_rejects_empty_and_invalid() -> None:
     """Empty bytes, ultra-short clips, and non-WAV payloads should fail cleanly."""
     try:
         decode_and_validate_wav(b"")
-        assert False, "Expected EmptyAudioError for empty bytes"
+        raise AssertionError("Expected EmptyAudioError for empty bytes")
     except EmptyAudioError:
         pass
 
     try:
         decode_and_validate_wav(_make_wav_bytes(duration_seconds=0.02))
-        assert False, "Expected EmptyAudioError for ultra-short recording"
+        raise AssertionError("Expected EmptyAudioError for ultra-short recording")
     except EmptyAudioError:
         pass
 
     try:
         decode_and_validate_wav(b"not-a-wav-file")
-        assert False, "Expected InvalidAudioError for corrupted bytes"
+        raise AssertionError("Expected InvalidAudioError for corrupted bytes")
     except InvalidAudioError:
         pass
 

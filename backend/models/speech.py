@@ -30,7 +30,9 @@ class SpeechHealthResponse(BaseModel):
 
     engine: str = Field(..., description="Active speech engine identifier (e.g., vosk).")
     status: SpeechEngineStatus = Field(..., description="Engine and model readiness state.")
-    model_configured: bool = Field(..., description="True when a valid local model directory was found.")
+    model_configured: bool = Field(
+        ..., description="True when a valid local model directory was found."
+    )
     model_path: str = Field(..., description="Configured relative or target model location.")
     message: str = Field(..., description="Human-readable setup or readiness guidance.")
 
@@ -47,7 +49,9 @@ class TranscriptionResponse(BaseModel):
         le=1.0,
         description="Mean acoustic confidence reported by the recognizer when available.",
     )
-    duration_ms: float = Field(..., ge=0.0, description="Backend transcription duration in milliseconds.")
+    duration_ms: float = Field(
+        ..., ge=0.0, description="Backend transcription duration in milliseconds."
+    )
     audio_duration_seconds: float = Field(
         default=0.0,
         ge=0.0,

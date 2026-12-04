@@ -22,10 +22,7 @@ from backend.models.vision import (
     ScreenshotMetadata,
 )
 
-
-SUPPORTED_IMAGE_EXTENSIONS: frozenset[str] = frozenset(
-    {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
-)
+SUPPORTED_IMAGE_EXTENSIONS: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".bmp", ".webp"})
 
 
 class ScreenshotLoadError(Exception):

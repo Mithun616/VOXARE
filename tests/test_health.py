@@ -5,7 +5,6 @@ from fastapi.testclient import TestClient
 from backend.config import settings
 from backend.main import app
 
-
 client = TestClient(app)
 
 

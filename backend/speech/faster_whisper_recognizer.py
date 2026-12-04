@@ -3,8 +3,9 @@
 import logging
 import math
 import os
-from pathlib import Path
+import threading
 import time
+from pathlib import Path
 from typing import Optional, Tuple
 
 import numpy as np
@@ -12,12 +13,11 @@ import numpy as np
 from backend.config import settings
 from backend.models.speech import SpeechEngineStatus, SpeechHealthResponse
 from backend.speech.base import (
+    TARGET_SAMPLE_RATE,
     SpeechEngineUnavailableError,
     SpeechModelNotFoundError,
     SpeechRecognizer,
-    TARGET_SAMPLE_RATE,
 )
-
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +91,9 @@ class FasterWhisperRecognizer(SpeechRecognizer):
         self._model_size = model_size or settings.faster_whisper_model_size
         self._model_dir = model_dir or settings.faster_whisper_model_dir
         self._requested_device = (device or settings.faster_whisper_device).lower()
-        self._requested_compute_type = (compute_type or settings.faster_whisper_compute_type).lower()
+        self._requested_compute_type = (
+            compute_type or settings.faster_whisper_compute_type
+        ).lower()
         if allow_download is None:
             env_flag = os.getenv("VOXARE_WHISPER_ALLOW_DOWNLOAD", "false").lower()
             self._allow_download = env_flag in {"1", "true", "yes"}
@@ -104,6 +106,7 @@ class FasterWhisperRecognizer(SpeechRecognizer):
         self._last_model_load_ms: Optional[float] = None
         self._last_confidence: Optional[float] = None
         self._cuda_runtime_failed: bool = False
+        self._lock = threading.Lock()
 
     @property
     def model_size(self) -> str:
@@ -287,18 +290,19 @@ class FasterWhisperRecognizer(SpeechRecognizer):
                 f"FasterWhisperRecognizer expects {TARGET_SAMPLE_RATE} Hz audio, got {sample_rate} Hz."
             )
 
-        model = self._ensure_model_loaded()
         audio_float = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
-        try:
-            return self._run_whisper_decode(model, audio_float)
-        except Exception as exc:
-            if self._active_device == "cuda":
-                logger.warning(
-                    "CUDA transcription failed (%s); falling back to CPU int8 for faster-whisper.",
-                    exc,
-                )
-                self._cuda_runtime_failed = True
-                self._model = None
-                cpu_model = self._ensure_model_loaded()
-                return self._run_whisper_decode(cpu_model, audio_float)
-            raise
+        with self._lock:
+            model = self._ensure_model_loaded()
+            try:
+                return self._run_whisper_decode(model, audio_float)
+            except Exception as exc:
+                if self._active_device == "cuda":
+                    logger.warning(
+                        "CUDA transcription failed (%s); falling back to CPU int8 for faster-whisper.",
+                        exc,
+                    )
+                    self._cuda_runtime_failed = True
+                    self._model = None
+                    cpu_model = self._ensure_model_loaded()
+                    return self._run_whisper_decode(cpu_model, audio_float)
+                raise

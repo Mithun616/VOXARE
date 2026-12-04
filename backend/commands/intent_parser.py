@@ -18,7 +18,6 @@ from backend.models.commands import (
     TranscriptCorrection,
 )
 
-
 # Canonical Clash Royale card dictionary mapped from lowercase aliases.
 CARD_ALIASES: Dict[str, str] = {
     "mini p.e.k.k.a": "Mini P.E.K.K.A",

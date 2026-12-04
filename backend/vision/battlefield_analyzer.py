@@ -34,7 +34,6 @@ from backend.vision.screenshot_loader import (
     save_or_display_preview,
 )
 
-
 MIN_ANALYSIS_WIDTH = 120
 MIN_ANALYSIS_HEIGHT = 200
 
@@ -258,7 +257,9 @@ def _detect_battlefield_region(
         ax1, ay1, ax2, ay2 = ref_px
         x_detected = False
         y_detected = False
-        warnings.append("Invalid automatic battlefield box collapsed; reverted to reference bounds.")
+        warnings.append(
+            "Invalid automatic battlefield box collapsed; reverted to reference bounds."
+        )
 
     if x_detected and y_detected:
         source = RegionSource.AUTOMATIC
@@ -269,7 +270,9 @@ def _detect_battlefield_region(
         source = RegionSource.HYBRID
         confidence = 0.50
         uncertain = True
-        note = "Partially detected via image processing; missing axes used manual reference fallback."
+        note = (
+            "Partially detected via image processing; missing axes used manual reference fallback."
+        )
     else:
         source = RegionSource.MANUAL_REFERENCE
         confidence = 0.0
@@ -342,7 +345,13 @@ def _evaluate_bridge(
 
     arena_mid_x = (ax1 + ax2) / 2.0
     side_gaps = [
-        g for g in gaps if ((g[0] + g[1]) / 2.0 < arena_mid_x if side == "left" else (g[0] + g[1]) / 2.0 >= arena_mid_x)
+        g
+        for g in gaps
+        if (
+            (g[0] + g[1]) / 2.0 < arena_mid_x
+            if side == "left"
+            else (g[0] + g[1]) / 2.0 >= arena_mid_x
+        )
     ]
 
     if not side_gaps:
@@ -714,7 +723,9 @@ def render_battlefield_analysis(
     overlay = canvas.copy()
     for lane in analysis.lanes:
         x1, y1, x2, y2 = lane.pixel_box
-        cv2.rectangle(overlay, (x1, y1), (x2, y2), lane_colors.get(lane.category, (200, 200, 200)), -1)
+        cv2.rectangle(
+            overlay, (x1, y1), (x2, y2), lane_colors.get(lane.category, (200, 200, 200)), -1
+        )
     canvas = cv2.addWeighted(overlay, 0.12, canvas, 0.88, 0.0)
 
     # Draw lane dividers and labels
@@ -792,10 +803,21 @@ def render_battlefield_analysis(
 
     # HUD top border line
     if analysis.hud_top_y is not None:
-        cv2.line(canvas, (0, analysis.hud_top_y), (dims.width, analysis.hud_top_y), (220, 220, 220), 2)
-        _draw_tag(canvas, f"HUD Top y={analysis.hud_top_y} [AUTO]", (14, analysis.hud_top_y - 6), (220, 220, 220))
+        cv2.line(
+            canvas, (0, analysis.hud_top_y), (dims.width, analysis.hud_top_y), (220, 220, 220), 2
+        )
+        _draw_tag(
+            canvas,
+            f"HUD Top y={analysis.hud_top_y} [AUTO]",
+            (14, analysis.hud_top_y - 6),
+            (220, 220, 220),
+        )
 
-    header = title or (Path(analysis.source_image_path).name if analysis.source_image_path else "Battlefield Analysis")
+    header = title or (
+        Path(analysis.source_image_path).name
+        if analysis.source_image_path
+        else "Battlefield Analysis"
+    )
     cv2.rectangle(canvas, (0, 0), (dims.width, 32), (15, 15, 15), -1)
     cv2.putText(
         canvas,

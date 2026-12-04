@@ -17,7 +17,6 @@ from backend.speech.base import (
     decode_and_validate_wav,
 )
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -60,7 +59,9 @@ class SpeechTranscriptionService:
             )
 
         try:
-            transcript = self._recognizer.transcribe_pcm16(pcm_bytes, sample_rate=sample_rate).strip()
+            transcript = self._recognizer.transcribe_pcm16(
+                pcm_bytes, sample_rate=sample_rate
+            ).strip()
         except SpeechModelNotFoundError as exc:
             elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
             return TranscriptionResponse(

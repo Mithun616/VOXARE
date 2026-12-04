@@ -1,7 +1,6 @@
 """Security, validation, efficiency, and edge-case API tests for VOXARE."""
 
 import io
-import struct
 import wave
 
 from fastapi.testclient import TestClient
@@ -27,14 +26,14 @@ def test_decode_rejects_unsupported_sample_width_and_channels() -> None:
     wav_8bit = _make_custom_wav(sample_width=1, channels=1)
     try:
         decode_and_validate_wav(wav_8bit)
-        assert False, "Expected InvalidAudioError for 8-bit WAV"
+        raise AssertionError("Expected InvalidAudioError for 8-bit WAV")
     except InvalidAudioError as exc:
         assert "16-bit" in str(exc)
 
     wav_4ch = _make_custom_wav(sample_width=2, channels=4)
     try:
         decode_and_validate_wav(wav_4ch)
-        assert False, "Expected InvalidAudioError for 4-channel WAV"
+        raise AssertionError("Expected InvalidAudioError for 4-channel WAV")
     except InvalidAudioError as exc:
         assert "channel" in str(exc).lower()
 

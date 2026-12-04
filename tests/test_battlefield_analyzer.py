@@ -23,7 +23,6 @@ from backend.vision.screenshot_loader import (
     resize_image_aspect_ratio,
 )
 
-
 SAMPLE_SCREENSHOTS = [
     "game_screen_01.png",
     "game_screen_02.png",

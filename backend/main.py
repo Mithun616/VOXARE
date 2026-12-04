@@ -1,16 +1,29 @@
 """FastAPI entry point for the VOXARE backend."""
 
-from functools import lru_cache
+import asyncio
 import logging
+import threading
+import time
+from collections import defaultdict, deque
+from functools import lru_cache
+from typing import Deque, Dict, Optional
 
-from fastapi import Depends, FastAPI, File, Form, UploadFile
+import cv2
+import numpy as np
+from fastapi import Depends, FastAPI, File, Form, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from backend.commands import parse_gaming_command
 from backend.config import settings
 from backend.models.commands import CommandParseRequest, CommandParseResponse
+from backend.models.engine import (
+    ExecutionOutcome,
+    MockArenaState,
+    PipelineExecuteRequest,
+)
 from backend.models.speech import (
     BenchmarkResponse,
     SpeechEnginesResponse,
@@ -18,6 +31,8 @@ from backend.models.speech import (
     TranscriptionResponse,
     TranscriptionStatus,
 )
+from backend.models.vision import HudAnalysisResult
+from backend.simulation import MockArena, SafeExecutionRouter
 from backend.speech import (
     EmptyAudioError,
     FasterWhisperRecognizer,
@@ -27,7 +42,7 @@ from backend.speech import (
     VoskSpeechRecognizer,
 )
 from backend.speech.base import MAX_AUDIO_BYTES
-
+from backend.vision import analyze_hud_image
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +54,49 @@ class HealthResponse(BaseModel):
     service: str
     version: str
     environment: str
+
+
+class ArenaResetRequest(BaseModel):
+    """Optional custom starting state when resetting Mock Arena."""
+
+    hand: Optional[list[str]] = Field(default=None, min_length=1, max_length=4)
+    next_card: Optional[str] = None
+    deck_cycle: Optional[list[str]] = None
+    elixir: float = Field(default=8.0, ge=0.0, le=10.0)
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe per-client sliding-window rate limiter for expensive endpoints."""
+
+    def __init__(self, max_requests: int = 30, window_seconds: float = 60.0) -> None:
+        self._max_requests = max_requests
+        self._window_seconds = window_seconds
+        self._hits: Dict[str, Deque[float]] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def allow(self, client_key: str) -> bool:
+        if self._max_requests <= 0:
+            return True
+        now = time.monotonic()
+        cutoff = now - self._window_seconds
+        with self._lock:
+            bucket = self._hits[client_key]
+            while bucket and bucket[0] < cutoff:
+                bucket.popleft()
+            if len(bucket) >= self._max_requests:
+                return False
+            bucket.append(now)
+            return True
+
+    def reset(self) -> None:
+        with self._lock:
+            self._hits.clear()
+
+
+speech_rate_limiter = SlidingWindowRateLimiter(
+    max_requests=settings.rate_limit_per_min,
+    window_seconds=60.0,
+)
 
 
 app = FastAPI(
@@ -54,6 +112,21 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    """Attach defensive HTTP security headers to all API responses."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "microphone=(self)")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'",
+    )
+    return response
 
 
 @lru_cache(maxsize=1)
@@ -83,14 +156,30 @@ def get_benchmark_service() -> SpeechBenchmarkService:
     )
 
 
+@lru_cache(maxsize=1)
+def get_execution_router() -> SafeExecutionRouter:
+    """Provide a cached SafeExecutionRouter backed by an isolated MockArena."""
+    return SafeExecutionRouter(arena=MockArena())
+
+
 async def _read_bounded_upload(file: UploadFile) -> bytes:
-    """Read an uploaded audio file with a strict byte limit before decoding."""
+    """Read an uploaded file with a strict 10 MB byte limit before decoding."""
     data = await file.read(MAX_AUDIO_BYTES + 1)
     if len(data) > MAX_AUDIO_BYTES:
         raise InvalidAudioError(
-            f"Audio file exceeds the {MAX_AUDIO_BYTES // (1024 * 1024)} MB upload limit."
+            f"Uploaded file exceeds the {MAX_AUDIO_BYTES // (1024 * 1024)} MB limit."
         )
     return data
+
+
+def _check_rate_limit(request: Request) -> Optional[JSONResponse]:
+    client_ip = request.client.host if request.client else "unknown"
+    if not speech_rate_limiter.allow(client_ip):
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Rate limit exceeded for speech processing. Please wait a moment."},
+        )
+    return None
 
 
 @app.get("/health", response_model=HealthResponse, tags=["system"])
@@ -114,10 +203,15 @@ def speech_status(
 
 @app.post("/api/speech/transcribe", response_model=TranscriptionResponse, tags=["speech"])
 async def transcribe_speech(
+    request: Request,
     file: UploadFile = File(...),
     speech_service: SpeechTranscriptionService = Depends(get_speech_service),
 ):
-    """Transcribe an uploaded PCM WAV voice recording using the offline speech engine."""
+    """Transcribe an uploaded PCM WAV recording in a worker thread with timeout."""
+    limited = _check_rate_limit(request)
+    if limited is not None:
+        return limited
+
     try:
         audio_bytes = await _read_bounded_upload(file)
     except InvalidAudioError as exc:
@@ -133,7 +227,23 @@ async def transcribe_speech(
             ).model_dump(),
         )
 
-    result = speech_service.transcribe_audio(audio_bytes)
+    try:
+        result = await asyncio.wait_for(
+            run_in_threadpool(speech_service.transcribe_audio, audio_bytes),
+            timeout=settings.speech_timeout_seconds,
+        )
+    except asyncio.TimeoutError:
+        return JSONResponse(
+            status_code=504,
+            content=TranscriptionResponse(
+                status=TranscriptionStatus.TRANSCRIPTION_FAILED,
+                text="",
+                engine=speech_service.get_status().engine,
+                duration_ms=round(settings.speech_timeout_seconds * 1000.0, 2),
+                audio_duration_seconds=0.0,
+                message="Speech transcription timed out.",
+            ).model_dump(),
+        )
 
     status_code_map = {
         TranscriptionStatus.SUCCESS: 200,
@@ -159,22 +269,36 @@ def list_speech_engines(
 
 @app.post("/api/speech/benchmark", response_model=BenchmarkResponse, tags=["speech"])
 async def benchmark_speech_engines(
+    request: Request,
     file: UploadFile = File(...),
     expected_transcript: str = Form(default="", max_length=500),
     save_sample: bool = Form(default=False),
     benchmark_service: SpeechBenchmarkService = Depends(get_benchmark_service),
 ):
     """Run identical WAV audio sequentially through Vosk and faster-whisper."""
+    limited = _check_rate_limit(request)
+    if limited is not None:
+        return limited
+
     try:
         audio_bytes = await _read_bounded_upload(file)
     except InvalidAudioError as exc:
         return JSONResponse(status_code=413, content={"detail": str(exc)})
 
     try:
-        return benchmark_service.benchmark_audio(
-            audio_bytes=audio_bytes,
-            expected_transcript=expected_transcript,
-            save_sample=save_sample,
+        return await asyncio.wait_for(
+            run_in_threadpool(
+                benchmark_service.benchmark_audio,
+                audio_bytes,
+                expected_transcript,
+                save_sample,
+            ),
+            timeout=settings.speech_timeout_seconds * 2.0,
+        )
+    except asyncio.TimeoutError:
+        return JSONResponse(
+            status_code=504,
+            content={"detail": "Offline speech benchmark timed out."},
         )
     except (EmptyAudioError, InvalidAudioError) as exc:
         return JSONResponse(status_code=400, content={"detail": str(exc)})
@@ -194,3 +318,71 @@ def parse_command(payload: CommandParseRequest) -> CommandParseResponse:
         asr_confidence=payload.asr_confidence,
         min_confidence=payload.min_confidence,
     )
+
+
+@app.get("/api/arena/state", response_model=MockArenaState, tags=["simulation"])
+def get_arena_state(
+    router: SafeExecutionRouter = Depends(get_execution_router),
+) -> MockArenaState:
+    """Return the current Mock Arena hand, elixir, and action history."""
+    return router.arena.get_state()
+
+
+@app.post("/api/arena/reset", response_model=MockArenaState, tags=["simulation"])
+def reset_arena_state(
+    payload: Optional[ArenaResetRequest] = None,
+    router: SafeExecutionRouter = Depends(get_execution_router),
+) -> MockArenaState:
+    """Reset the Mock Arena to default or caller-specified deterministic state."""
+    if payload is None:
+        return router.arena.reset()
+    return router.arena.reset(
+        hand=payload.hand,
+        next_card=payload.next_card,
+        deck_cycle=payload.deck_cycle,
+        elixir=payload.elixir,
+    )
+
+
+@app.post("/api/pipeline/execute", response_model=ExecutionOutcome, tags=["pipeline"])
+def execute_pipeline(
+    payload: PipelineExecuteRequest,
+    router: SafeExecutionRouter = Depends(get_execution_router),
+) -> ExecutionOutcome:
+    """Parse, validate, and safely route a command to Mock Arena or read-only Advisory."""
+    parsed = parse_gaming_command(
+        payload.transcript,
+        asr_confidence=payload.asr_confidence,
+        min_confidence=payload.min_confidence,
+    )
+    return router.route_and_execute(
+        parsed=parsed,
+        execution_mode=payload.execution_mode,
+        external_state=payload.external_state,
+        allow_confirmed=payload.confirm_proposed,
+    )
+
+
+@app.post("/api/vision/analyze-hud", response_model=HudAnalysisResult, tags=["vision"])
+async def analyze_screenshot_hud(file: UploadFile = File(...)):
+    """Inspect an uploaded Clash Royale screenshot for calibrated HUD and elixir bounds."""
+    try:
+        image_bytes = await _read_bounded_upload(file)
+    except InvalidAudioError as exc:
+        return JSONResponse(status_code=413, content={"detail": str(exc)})
+
+    if not image_bytes:
+        return JSONResponse(status_code=400, content={"detail": "Uploaded image is empty."})
+
+    arr = np.frombuffer(image_bytes, dtype=np.uint8)
+    image = await run_in_threadpool(cv2.imdecode, arr, cv2.IMREAD_UNCHANGED)
+    if image is None or image.size == 0:
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "Could not decode uploaded image file."},
+        )
+
+    try:
+        return await run_in_threadpool(analyze_hud_image, image)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})

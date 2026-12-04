@@ -1,13 +1,13 @@
 """Sequential Vosk vs faster-whisper benchmarking and WER scoring."""
 
-from datetime import datetime, timezone
 import json
 import logging
 import os
-from pathlib import Path
 import platform
 import re
 import time
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import List, Optional, Tuple
 
 from backend.commands.intent_parser import (
@@ -27,8 +27,6 @@ from backend.models.speech import (
     TranscriptionStatus,
 )
 from backend.speech.base import (
-    EmptyAudioError,
-    InvalidAudioError,
     SpeechEngineUnavailableError,
     SpeechModelNotFoundError,
     SpeechRecognizer,
@@ -39,7 +37,6 @@ from backend.speech.faster_whisper_recognizer import (
     detect_cuda_support,
 )
 from backend.speech.vosk_recognizer import VoskSpeechRecognizer
-
 
 logger = logging.getLogger(__name__)
 
@@ -71,8 +68,8 @@ def compute_wer(reference: str, hypothesis: str) -> float:
         for j in range(1, cols):
             cost = 0 if ref_words[i - 1] == hyp_words[j - 1] else 1
             dp[i][j] = min(
-                dp[i - 1][j] + 1,      # deletion
-                dp[i][j - 1] + 1,      # insertion
+                dp[i - 1][j] + 1,  # deletion
+                dp[i][j - 1] + 1,  # insertion
                 dp[i - 1][j - 1] + cost,  # substitution
             )
 
@@ -106,9 +103,7 @@ def _evaluate_gaming_accuracy(
 
     exp_card = extract_card_from_text(exp_primary)
     hyp_card = extract_card_from_text(hyp_primary)
-    card_match: Optional[bool] = (
-        (exp_card == hyp_card) if exp_card is not None else None
-    )
+    card_match: Optional[bool] = (exp_card == hyp_card) if exp_card is not None else None
 
     exp_type, exp_side, _, _ = extract_location_from_text(exp_primary)
     hyp_type, hyp_side, _, _ = extract_location_from_text(hyp_primary)
@@ -118,16 +113,12 @@ def _evaluate_gaming_accuracy(
     else:
         location_match = (exp_type == hyp_type) and (exp_side == hyp_side)
         lane_match = (
-            (exp_type == hyp_type and exp_side == hyp_side)
-            if exp_type.value == "lane"
-            else None
+            (exp_type == hyp_type and exp_side == hyp_side) if exp_type.value == "lane" else None
         )
 
     exp_action = _parse_single_clause(exp_primary).action if exp_primary.strip() else None
     hyp_action = _parse_single_clause(hyp_primary).action if hyp_primary.strip() else None
-    action_match: Optional[bool] = (
-        (exp_action == hyp_action) if exp_action is not None else None
-    )
+    action_match: Optional[bool] = (exp_action == hyp_action) if exp_action is not None else None
 
     return card_match, lane_match, location_match, action_match
 
@@ -321,12 +312,12 @@ class SpeechBenchmarkService:
         ]
 
         successful = [
-            r for r in results if r.status in {TranscriptionStatus.SUCCESS, TranscriptionStatus.NO_SPEECH_DETECTED}
+            r
+            for r in results
+            if r.status in {TranscriptionStatus.SUCCESS, TranscriptionStatus.NO_SPEECH_DETECTED}
         ]
         if len(successful) < 2:
-            summary_note = (
-                "Comparison incomplete: one or more speech engines are unavailable or missing a local model."
-            )
+            summary_note = "Comparison incomplete: one or more speech engines are unavailable or missing a local model."
         elif expected_transcript.strip():
             ranked = sorted(
                 successful,

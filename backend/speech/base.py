@@ -5,15 +5,14 @@ evaluate alternative offline engines (such as faster-whisper) later without
 changing API routes or frontend code.
 """
 
-from abc import ABC, abstractmethod
 import io
-from typing import Tuple
 import wave
+from abc import ABC, abstractmethod
+from typing import Tuple
 
 import numpy as np
 
 from backend.models.speech import SpeechHealthResponse
-
 
 TARGET_SAMPLE_RATE = 16000
 MAX_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB safety limit

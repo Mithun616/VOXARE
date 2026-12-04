@@ -20,7 +20,6 @@ from backend.vision.screenshot_loader import (
     save_or_display_preview,
 )
 
-
 ColorBGR = Tuple[int, int, int]
 
 

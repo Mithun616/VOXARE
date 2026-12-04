@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-from PIL import Image
 import pytest
+from PIL import Image
 
 from backend.models.vision import ImageDimensions, ImageProcessingStatus
 from backend.vision.screenshot_loader import (

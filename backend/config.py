@@ -1,9 +1,8 @@
 """Central configuration for the VOXARE backend."""
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
-import os
-
 
 # Resolve the VOXARE project root directory (parent of backend/).
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
@@ -61,6 +60,11 @@ class Settings:
             str(PROJECT_ROOT / "assets" / "audio" / "benchmark"),
         )
     )
+
+    # API safety, timeouts, and freshness limits
+    rate_limit_per_min: int = int(os.getenv("VOXARE_RATE_LIMIT_PER_MIN", "30"))
+    speech_timeout_seconds: float = float(os.getenv("VOXARE_SPEECH_TIMEOUT_SECONDS", "25.0"))
+    max_state_age_ms: int = int(os.getenv("VOXARE_MAX_STATE_AGE_MS", "5000"))
 
 
 settings = Settings()

@@ -2,9 +2,9 @@
 
 import io
 import json
-from pathlib import Path
 import struct
 import wave
+from pathlib import Path
 
 from backend.commands.intent_parser import parse_gaming_command
 from backend.models.commands import (
@@ -185,5 +185,14 @@ def test_evaluation_prompts_dataset_covers_gaming_vocabulary() -> None:
     assert len(items) >= 10
 
     joined = " ".join(item["prompt"].lower() for item in items)
-    for token in ("fireball", "valkyrie", "knight", "left lane", "right lane", "bridge", "tower", "save"):
+    for token in (
+        "fireball",
+        "valkyrie",
+        "knight",
+        "left lane",
+        "right lane",
+        "bridge",
+        "tower",
+        "save",
+    ):
         assert token in joined

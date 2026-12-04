@@ -20,6 +20,16 @@ from backend.models.commands import (
     TargetType,
     TranscriptCorrection,
 )
+from backend.models.engine import (
+    ActionValidationDetail,
+    ArenaActionRecord,
+    DecisionResult,
+    ExecutionMode,
+    ExecutionOutcome,
+    GameStateSnapshot,
+    MockArenaState,
+    PipelineExecuteRequest,
+)
 from backend.models.speech import (
     BenchmarkResponse,
     EngineBenchmarkResult,
@@ -32,6 +42,8 @@ from backend.models.speech import (
     TranscriptionStatus,
 )
 from backend.models.vision import (
+    CardSlotDetection,
+    HudAnalysisResult,
     ImageDimensions,
     ImageProcessingStatus,
     ScreenshotLoadResult,
@@ -39,22 +51,32 @@ from backend.models.vision import (
 )
 
 __all__ = [
+    "ActionValidationDetail",
+    "ArenaActionRecord",
     "BattlefieldAnalysisResult",
     "BattlefieldRegion",
     "BenchmarkResponse",
+    "CardSlotDetection",
     "CommandActionType",
     "CommandParseRequest",
     "CommandParseResponse",
+    "DecisionResult",
     "DeploymentRestrictions",
     "DeploymentRestrictionStatus",
     "EngineBenchmarkResult",
     "EngineSummary",
+    "ExecutionMode",
+    "ExecutionOutcome",
+    "GameStateSnapshot",
     "HardwareInfo",
+    "HudAnalysisResult",
     "ImageDimensions",
     "ImageProcessingStatus",
+    "MockArenaState",
     "NormalizedBox",
     "ParsedAction",
     "ParsingStatus",
+    "PipelineExecuteRequest",
     "RegionSource",
     "ScreenshotLoadResult",
     "ScreenshotMetadata",

@@ -1,7 +1,7 @@
 """Pydantic models for screenshot metadata, image dimensions, and loading status."""
 
 from enum import Enum
-from typing import Optional
+from typing import List, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -46,3 +46,28 @@ class ScreenshotLoadResult(BaseModel):
         default=None,
         description="Populated only when the image was loaded and verified successfully.",
     )
+
+
+class CardSlotDetection(BaseModel):
+    """Calibrated bounding box and visual confidence for one of the 4 hand card slots."""
+
+    slot_index: int = Field(..., ge=1, le=4)
+    pixel_box: Tuple[int, int, int, int]
+    normalized_box: Tuple[float, float, float, float]
+    slot_present_confidence: float = Field(..., ge=0.0, le=1.0)
+    recognized_card: Optional[str] = None
+    notes: str = ""
+
+
+class HudAnalysisResult(BaseModel):
+    """Calibrated Clash Royale bottom HUD analysis (card slots + elixir estimation)."""
+
+    original_dimensions: ImageDimensions
+    hud_detected: bool
+    hud_top_y: Optional[int] = None
+    elixir_estimate: Optional[int] = Field(default=None, ge=0, le=10)
+    elixir_raw_fill: Optional[float] = Field(default=None, ge=0.0, le=10.0)
+    elixir_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    card_slots: List[CardSlotDetection] = Field(default_factory=list)
+    card_identification_supported: bool = False
+    limitations: List[str] = Field(default_factory=list)
