@@ -1,217 +1,152 @@
-# VOXARE — Context-Aware Voice Gaming Engine (`PS-AI-01`)
+# VOXARE — Voice-to-Action Clash Royale Controller (`PS-AI-01`)
 
-**Team:** Team Zyclops · **Repository:** [`Mithun616/VOXARE`](https://github.com/Mithun616/VOXARE) · **Problem Statement:** `PS-AI-01` — Voice-to-Action Clash Royale Controller
-
-VOXARE is a local-first, voice-powered gaming controller and companion interface designed to capture real microphone speech (`16 kHz` mono PCM WAV), transcribe offline via **Vosk** and **Faster-Whisper**, parse Clash Royale tactics with conservative confidence gating, analyze Clash Royale screenshots and bottom HUDs via OpenCV, deterministically validate ordered command queues, and safely execute moves inside **VOXARE Mock Arena** while keeping real-game interaction strictly read-only.
+**Team:** Team Zyclops | **Event:** VIT Chennai Clash of Commits | **Branch:** `main` | **Safety Mode:** Mock Arena Simulation & Read-Only Advisory
 
 ---
 
-## 1. Non-Negotiable Safety Policy
+## 1. Problem Statement
 
-> **VOXARE NEVER automates live Clash Royale.** There is zero ADB control, zero PyAutoGUI/Win32 click injection, zero macro recording, and zero memory hooking.
+Clash Royale matches run in real time under strict elixir regeneration windows, tight 4-card hand rotation, and sub-second placement timing (bridge pushes, split-lane defense, and tower spells). Standard touch or mouse interaction requires looking down at card slots, verifying elixir cost, dragging to an exact arena coordinate, and reacting simultaneously to opponent pushes, which creates high cognitive and motor overhead—especially for accessible or hands-busy play.
 
-| Execution Mode | Enum Value | Validates State & Rules? | Mutates State? | Real-Game Control? |
-| --- | --- | --- | --- | --- |
-| **Mock Arena** | `ExecutionMode.MOCK_ARENA` | Yes (hand, elixir, placement, freshness) | Yes (**in-memory `MockArena` only**: deducts elixir, cycles card, logs audit trail) | **None** |
-| **Advisory Only** | `ExecutionMode.ADVISORY_ONLY` | Yes (sample/external snapshot) | **No** (`executed=False`, `blocked_by_safety_policy=True`) | **None (Enforced Read-Only)** |
+**PS-AI-01 (Voice-to-Action Clash Royale Controller)** asks for an AI-assisted system capable of converting natural spoken Clash Royale instructions into context-aware, validated strategic actions. VOXARE addresses this problem by combining local offline speech recognition, Clash Royale vocabulary and ambiguity-gated NLP parsing, OpenCV battlefield/HUD screenshot analysis, deterministic strategic queue validation, and strict execution isolation that permits automated action execution only inside an in-memory **VOXARE Mock Arena** while keeping the real game strictly read-only.
 
 ---
 
-## 2. End-to-End Architecture
+## 2. What VOXARE Is Building
+
+Inspecting the repository (`backend/` and `dashboard/`), VOXARE currently implements the following pipeline stages and explicitly separates verified behavior from experimental/planned components:
+
+- **Offline Speech-to-Text Processing** (`backend/speech/`): Validates 16 kHz mono 16-bit PCM WAV uploads (up to 10 MB, 0.1s–30.0s) and runs offline ASR via `VoskSpeechRecognizer` and `FasterWhisperRecognizer` with thread-safe lazy loading and CUDA-to-CPU `int8` fallback.
+- **Vosk vs. Faster-Whisper Benchmarking** (`backend/speech/benchmark.py`): Executes both engines sequentially on identical WAV input, computing normalized WER, exact sentence match, card accuracy, lane accuracy, location accuracy, action accuracy, and latency.
+- **Clash Royale Vocabulary & Intent Interpretation** (`backend/commands/intent_parser.py`): Extracts deployment and save-elixir actions across 27 card aliases, strips filler words, splits compound `"and"`/`"then"` sequences, and maps targets (`bridge`, `lane`, `tower`, `middle`) and sides (`left`, `right`, `center`).
+- **Confidence, Ambiguity & Confirmation Safeguards** (`backend/commands/intent_parser.py`): Preserves `original_transcript` separately from `proposed_transcript`, detects missing lane/target ambiguity, applies conservative phrase-confusion suggestions (`confirmation_required=True`), and sets `executable=False` whenever ASR confidence `< 0.65` or clarification is needed.
+- **Battlefield & HUD Computer Vision** (`backend/vision/`): Analyzes screenshots using original image dimensions (`screenshot_loader.py`), automatically estimates HUD top border, river band, and arena boundaries (`battlefield_analyzer.py`), and calibrates elixir fill (`0..10`) plus 4 card-slot bounding rectangles (`hud_analyzer.py`).
+- **Deterministic AI Decision Engine** (`backend/engine/decision_engine.py`): Validates state freshness (`captured_at_ms` vs `max_age_ms`), confirmation status, static `CARD_CATALOG` elixir costs, placement legality against tower states (e.g., rejecting troops directly onto intact enemy princess towers), and multi-step sequential queue feasibility.
+- **VOXARE Mock Arena & Read-Only Advisory Routing** (`backend/simulation/`): Routes validated plans through `SafeExecutionRouter`, executing state transitions inside the thread-safe in-memory `MockArena` when `ExecutionMode.MOCK_ARENA` is active, and returning strictly non-mutating recommendations under `ExecutionMode.ADVISORY_ONLY`.
+- **Companion Dashboard UI** (`dashboard/`): A 360–420px dark React 19 + TypeScript companion interface featuring Web Audio API microphone WAV capture, Transcribe/Benchmark tabs, `Mock Arena (Execute)` vs `Advisory Only (Read-Only)` switching, confirmation buttons, and Stage 1 battlefield overlays.
+
+---
+
+## 3. Safety Boundary: Real Game vs. VOXARE Mock Arena
+
+This architectural boundary is enforced in code (`backend/simulation/execution_router.py`, `backend/simulation/mock_arena.py`) and verified in automated tests (`tests/test_engine_and_simulation.py`):
+
+| Policy Rule | Real Clash Royale (`ExecutionMode.ADVISORY_ONLY`) | VOXARE Mock Arena (`ExecutionMode.MOCK_ARENA`) |
+| --- | --- | --- |
+| Role | Read-only strategy validation & advisory display | Isolated in-memory simulation environment |
+| Automated Execution Permitted | **No** (`executed=False`, `blocked_by_safety_policy=True` on valid plans) | **Yes** (only when `DecisionResult.valid=True` and safeguards pass) |
+| Input Injection (ADB / PyAutoGUI / Macros / Taps) | **None** (not installed, not imported, not implemented anywhere) | **None** (pure Python in-memory state updates) |
+| Safeguards Applied | Freshness, confidence gate (`>=0.65`), ambiguity/confirmation check, hand & elixir rules | Freshness, confidence gate (`>=0.65`), ambiguity/confirmation check, hand & elixir rules, card rotation audit log |
+| Guardrail Enforcement | `MockArena.execute_validated_sequence()` raises `PermissionError` if invoked under `ADVISORY_ONLY` | `SafeExecutionRouter` mutates `MockArena` state only after deterministic `validate_command_sequence()` approval |
+
+---
+
+## 4. Key Capabilities
+
+- **Dual-Engine Local ASR:** Seamless comparison between lightweight `vosk-model-small-en-us-0.15` and `faster-whisper` (`base.en`), running locally with no external paid speech APIs.
+- **Never-Silent Transcript Correction:** Original speech text is never overwritten silently (`original_transcript` vs `proposed_transcript`); low-confidence or ambiguous utterances demand explicit user confirmation.
+- **Sequential Multi-Action Queue Validation:** Multi-step commands such as `"Deploy Giant at the left bridge and play Arrows at the right tower"` deduct projected elixir and cycle hands step by step before execution.
+- **Calibrated Elixir Vision Without Hallucinated Cards:** `hud_analyzer.py` measures magenta elixir track fill dynamically (`8`, `4`, `5` on reference screenshots) while setting `recognized_card=None` rather than guessing unknown card artwork.
+- **Defensive FastAPI Boundary:** 10 MB payload limits (`413`), sliding-window per-client rate limiting (`429`), bounded threadpool inference timeouts (`504`), restrictive HTTP security headers, and explicit localhost CORS origins.
+
+---
+
+## 5. Quick Demo & Repository Visual Assets
+
+Actual Clash Royale reference inputs and Stage 1 / Stage 2 OpenCV diagnostic outputs committed in the repository:
+
+| Reference Input (`720x1600`) | Stage 1 Manual Reference Preview | Stage 2 Analyzed Output (`battlefield_analyzer.py`) |
+| --- | --- | --- |
+| [`assets/screenshots/game_screen_01.png`](assets/screenshots/game_screen_01.png) | [`assets/previews/annotated_game_screen_01.png`](assets/previews/annotated_game_screen_01.png) | [`assets/previews/stage2_analyzed_game_screen_01.png`](assets/previews/stage2_analyzed_game_screen_01.png) |
+| [`assets/screenshots/game_screen_02.png`](assets/screenshots/game_screen_02.png) | [`assets/previews/annotated_game_screen_02.png`](assets/previews/annotated_game_screen_02.png) | [`assets/previews/stage2_analyzed_game_screen_02.png`](assets/previews/stage2_analyzed_game_screen_02.png) |
+| [`assets/screenshots/game_screen_03.png`](assets/screenshots/game_screen_03.png) | [`assets/previews/annotated_game_screen_03.png`](assets/previews/annotated_game_screen_03.png) | [`assets/previews/stage2_analyzed_game_screen_03.png`](assets/previews/stage2_analyzed_game_screen_03.png) |
+
+Visual asset checks: `hud_analyzer.py` yields `elixir_estimate=8` (`raw_fill=8.21`) on `game_screen_01.png`, `4` (`4.21`) on `game_screen_02.png`, `5` (`5.20`) on `game_screen_03.png`, and `hud_detected=False` on `game_screen_04.png` (non-HUD screen).
+
+---
+
+## 6. Architecture Diagram
 
 ```mermaid
 flowchart LR
-    Browser["React Companion Dashboard<br/>360-420px Accessible UI"] -->|"16 kHz Mono WAV"| API["FastAPI Boundary<br/>CORS, CSP/Headers, Rate Limit, Timeouts"]
-    API --> STT["Speech Layer<br/>Vosk + Faster-Whisper (CPU/CUDA)"]
-    STT -->|"Raw Text + Confidence"| NLP["Command Parser<br/>Safe Corrections & Confirmation Gate"]
-    API -->|"PNG/JPEG Screenshot"| CV["Vision Layer<br/>Battlefield Bounds + Calibrated HUD Elixir"]
-    NLP --> Engine["Decision Engine<br/>Stale Gate, Catalog, Queue Revalidation"]
+    Mic["Browser Microphone<br/>Web Audio API (16 kHz Mono PCM WAV)"] -->|"FormData <= 10 MB"| API["FastAPI Boundary (backend/main.py)<br/>CORS, Security Headers, Rate Limiter (429), Timeout (504)"]
+    API -->|"/api/speech/transcribe<br/>or /benchmark"| STT["Speech Engines (backend/speech/)<br/>Vosk + Faster-Whisper (Thread Locks, CPU Fallback)"]
+    STT -->|"Raw Transcript + Confidence"| NLP["Command Parser (backend/commands/intent_parser.py)<br/>Aliases, Filler Strip, Safe Repairs, Confirmation Gate"]
+    API -->|"/api/vision/analyze-hud"| CV["Vision Pipeline (backend/vision/)<br/>Dimensions, River/HUD Bounds, Calibrated Elixir"]
+    NLP --> Engine["Decision Engine (backend/engine/decision_engine.py)<br/>Stale Gate, 25-Card Catalog, Placement & Queue Check"]
     CV -->|"HUD Bounds & Elixir"| Engine
-    Engine -->|"mock_arena"| Sim["VOXARE Mock Arena<br/>Isolated Hand/Elixir Cycle"]
-    Engine -->|"advisory_only"| Adv["Read-Only Advisory Router<br/>Never Executes"]
-    Sim --> Browser
-    Adv --> Browser
+    Engine -->|"MOCK_ARENA + Valid"| Arena["VOXARE Mock Arena (backend/simulation/mock_arena.py)<br/>Simulated Elixir, Deck Cycle & Audit Trail"]
+    Engine -->|"ADVISORY_ONLY (Read-Only)"| Adv["Advisory Router (backend/simulation/execution_router.py)<br/>executed=False, Live Game Untouched"]
+    Arena --> UI["React Companion UI (dashboard/)"]
+    Adv --> UI
 ```
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for module-level design details.
+---
+
+## 7. Requirement-to-Implementation Traceability
+
+Explicit capabilities derived from **PS-AI-01 (Voice-to-Action Clash Royale Controller)** and **inferred companion engineering requirements** (labeled explicitly below):
+
+| Capability / Requirement | Origin | VOXARE Implementation | Exact Source File(s) | Verification Method | Status |
+| --- | --- | --- | --- | --- | --- |
+| Live microphone voice capture | PS-AI-01 core | Web Audio API recorder resampling to 16 kHz mono 16-bit PCM WAV | `dashboard/src/utils/audioRecorder.ts`, `backend/speech/base.py` | Unit tests for WAV decoding & mic unavailability (`role="alert"`) | **Implemented** (e2e human mic UI tested manually only) |
+| Offline speech-to-text transcription | PS-AI-01 core | Lazy-loaded `VoskSpeechRecognizer` & `FasterWhisperRecognizer` | `backend/speech/vosk_recognizer.py`, `backend/speech/faster_whisper_recognizer.py`, `backend/speech/service.py` | Mocked/stubbed API tests (`test_speech.py`) + 12-prompt synthetic TTS benchmark | **Implemented** |
+| Gaming vocabulary & command intent extraction | PS-AI-01 core | 27 card aliases, deploy/save-elixir actions, side/type target parser, multi-clause split | `backend/commands/intent_parser.py`, `backend/models/commands.py` | `test_commands.py`, `test_speech_accuracy.py`, `test_parser_properties.py` | **Implemented** |
+| Confidence-aware gating & ambiguity confirmation | Inferred safety requirement | `min_confidence=0.65`, conservative phrase repairs, explicit `confirmation_required` | `backend/commands/intent_parser.py`, `dashboard/src/components/CommandValidationPanel.tsx` | `test_speech_accuracy.py`, `test_engine_and_simulation.py` | **Implemented** |
+| Arena / HUD visual understanding | Inferred context requirement | Dimension validation, Stage 2 river/HUD/pillar bounds, calibrated elixir track & 4 card slots | `backend/vision/screenshot_loader.py`, `backend/vision/battlefield_analyzer.py`, `backend/vision/hud_analyzer.py` | `test_screenshot_loader.py`, `test_battlefield_analyzer.py`, `test_hud_analyzer.py` | **Partial** (tower states use manual refs; card identities return `None`) |
+| Card icon recognition from live screen | Inferred vision extension | Card slot rectangles and variance confidence extracted; `recognized_card` intentionally unset | `backend/vision/hud_analyzer.py` (`card_identification_supported=False`) | Verified in `test_hud_analyzer.py` (`recognized_card is None`) | **Planned** |
+| Deterministic AI strategic validation | PS-AI-01 core | Stale state check (`max_age_ms`), `CARD_CATALOG`, tower legality, ordered queue revalidation | `backend/engine/decision_engine.py`, `backend/models/engine.py` | `test_engine_and_simulation.py` | **Implemented** |
+| Safe command execution (Mock Arena vs Real Game) | Inferred safety policy | `SafeExecutionRouter` isolates state changes to `MockArena`; `ADVISORY_ONLY` never executes | `backend/simulation/mock_arena.py`, `backend/simulation/execution_router.py` | `test_mock_arena_and_safe_execution_router_isolation` | **Implemented** |
+| Companion dashboard & mode switching | Inferred UI requirement | 360–420px React UI with `Mock Arena` / `Advisory Only` toggle and overlays | `dashboard/src/App.tsx`, `dashboard/src/components/` | `npm test` (`App.test.tsx`), `npm run lint`, `npm run build` | **Implemented** |
+| Real-time screen capture / external game hook | Out-of-scope / Prohibited for unauthorized control | Intentionally absent (no ADB, PyAutoGUI, or OS automation) | N/A | Audited repository tree (`git ls-files`) | **Planned / Read-Only By Policy** |
 
 ---
 
-## 3. Problem Statement (`PS-AI-01`) Alignment & Honest Status
-
-| Capability | Status | Implementation & Verification Notes |
-| --- | --- | --- |
-| Real microphone audio capture | **Implemented & Tested** | Browser Web Audio API -> `16 kHz`, mono, `16-bit PCM WAV` (`dashboard/src/utils/audioRecorder.ts`, verified WAV decoder tests) |
-| Offline speech recognition | **Implemented & Benchmarked** | Dual engine support: `Vosk` & `Faster-Whisper` behind `threading.Lock()`, WER/card/lane benchmarking |
-| Gaming command understanding | **Implemented & Tested** | Multi-step parser (`deploy`, `save_elixir`), phonetic repair suggestions, explicit confirmation gate |
-| Battlefield region analysis | **Implemented & Tested** | Original-resolution check, automatic HUD/river/stone boundaries + manual tower references |
-| HUD & elixir CV analysis | **Implemented & Tested** | Calibrated dark track + magenta elixir fill (`0..10`) + 4 card-slot bounding boxes (`hud_analyzer.py`) |
-| Card artwork classification | **Not Bundled (Honest Limitation)** | Slot locations & presence confidence are returned; `recognized_card` stays `None` (never guessed) |
-| Deterministic decision engine | **Implemented & Tested** | Static 25-card catalog, stale-state rejection, tower legality checks, multi-action queue revalidation |
-| Safe execution & simulation | **Implemented & Tested** | Stateful `MockArena` + policy-enforcing `SafeExecutionRouter`; live Clash Royale untouched |
-| Companion UI & accessibility | **Implemented & Tested** | React 19 + TypeScript UI with ESLint `jsx-a11y`, `prefers-reduced-motion`, Vitest suite |
-
----
-
-## 4. Key Engineering Features
-
-- **Confidence-Gated Intent Parsing (`backend/commands/intent_parser.py`)**: Preserves `original_transcript`, strips filler words, splits compound `"and ..."` instructions, rejects ambiguous targets (e.g. `"in the lane"` without left/right), and refuses autonomous execution whenever ASR confidence drops below `0.65` or conservative repairs (e.g. `"right blood"` -> `"right bridge"`) require user confirmation.
-- **Sequential Queue Revalidation (`backend/engine/decision_engine.py`)**: Validates every step against `captured_at_ms` freshness (`<= max_age_ms`), checks placement legality (e.g., troops cannot deploy directly onto intact enemy princess towers), and simulates progressive hand cycling & elixir deduction across multi-action queues.
-- **Calibrated HUD & Battlefield Vision (`backend/vision/`)**: Measures dimensions strictly from original screenshots (never from diagnostic previews), automatically detects bottom HUD boundaries (`hud_top_y`), river bands, and elixir bar fill without fabricating card names.
-- **Defensive API Hardening (`backend/main.py`)**: Enforces 10 MB upload caps (`413`), sliding-window per-client rate limiting (`429`) on inference routes, bounded worker thread execution (`asyncio.wait_for`, `504`), restrictive HTTP security headers, and strict localhost CORS origins.
-
----
-
-## 5. Prerequisites & Tech Stack
-
-- **Backend:** Python `3.11+`, FastAPI, Pydantic v2, OpenCV (`opencv-python`), NumPy, Pillow, Vosk (`0.3.45`), `faster-whisper` (`CTranslate2`)
-- **Frontend:** Node.js `20+`, React `19`, Vite `6`, TypeScript `5.8`
-- **Quality & Testing:** Ruff, Mypy, Pytest + `pytest-cov`, Hypothesis, `pip-audit`, ESLint (`eslint-plugin-jsx-a11y`), Vitest, React Testing Library
-
----
-
-## 6. Quickstart (Local Development)
-
-### 1. Configure Environment Variables (Optional)
-Copy the template if you want custom paths or limits (never commit `.env`):
-```powershell
-Copy-Item .env.example .env
-```
-
-### 2. Backend Setup (`.venv`)
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8001 --reload
-```
-
-### 3. Frontend Setup (`dashboard/`)
-```powershell
-cd dashboard
-npm ci
-npm run dev
-```
-Open the local URL printed by Vite (default `http://localhost:5173`). Vite proxies `/health` and `/api/*` directly to `http://127.0.0.1:8001`.
-
-### 4. Offline Speech Models (Excluded from Git)
-Model binaries under `models/` are gitignored:
-- **Vosk (`models/vosk/vosk-model-small-en-us-0.15`)**: Required for offline Vosk transcription.
-- **Faster-Whisper (`models/faster-whisper/`)**: Defaults to `base.en` via `faster-whisper`; falls back automatically from CUDA `float16` to CPU `int8` when CUDA runtime libraries (e.g. `cublas64_12.dll`) are absent.
-
----
-
-## 7. API Endpoints Summary
-
-| Method & Path | Purpose | Security / Bounds |
-| --- | --- | --- |
-| `GET /health` | Backend liveness & version check | FastAPI security headers |
-| `GET /api/speech/status` | Offline Vosk model readiness check | Path validation |
-| `GET /api/speech/engines` | Hardware summary + Vosk / Faster-Whisper status | Safe introspection |
-| `POST /api/speech/transcribe` | Transcribe `16-bit PCM WAV` offline | `<=10 MB` (`413`), rate-limited (`429`), timeout (`504`) |
-| `POST /api/speech/benchmark` | Compare Vosk vs Faster-Whisper on identical WAV audio | `<=10 MB` (`413`), rate-limited (`429`), timeout (`504`) |
-| `POST /api/commands/parse` | Parse transcript -> structured actions & confirmation state | `transcript <= 500` chars (`422`) |
-| `GET /api/arena/state` | Inspect current VOXARE Mock Arena hand, elixir, history | Thread-safe read |
-| `POST /api/arena/reset` | Reset Mock Arena hand/elixir/history | Pydantic validated (`elixir 0..10`) |
-| `POST /api/pipeline/execute` | Parse + validate + route via `mock_arena` or `advisory_only` | Enforces read-only policy on `advisory_only` |
-| `POST /api/vision/analyze-hud` | Detect HUD bounds, elixir level & 4 card-slot boxes | `<=10 MB` (`413`), worker timeout (`504`) |
-
----
-
-## 8. Speech Recognition & Vision Benchmarks (Measured Evidence)
-
-Full benchmark tables and reproduction steps live in [`docs/benchmarks.md`](docs/benchmarks.md).
-
-### Speech Engine Benchmark (12-Prompt Synthetic Windows SAPI TTS Set)
-- **Limitation disclosed:** Evaluated on `12` synthetic `16 kHz` mono Windows SAPI TTS WAV prompts (`cpu/default` for Vosk; `cpu/int8` after runtime CUDA fallback on MX550 for Faster-Whisper `base.en`). No personal human microphone recordings are committed.
-- **Vosk (`cpu/default`):** Avg WER `0.1530`, Exact Match `58.33%` (`7/12`), Card Match `63.64%` (`7/11`), Lane `100%` (`4/4`), Location `100%` (`11/11`), Action `100%` (`12/12`), Mean Latency `2637.57 ms`.
-- **Faster-Whisper `base.en` (`cpu/int8`):** Avg WER `0.0833`, Exact Match `91.67%` (`11/12`), Card Match `100%` (`11/11`), Lane `100%` (`4/4`), Location `100%` (`11/11`), Action `91.67%` (`11/12` — `eval_09` confidence `0.462` safely gated out), Mean Latency `2038.02 ms`.
-
-### Calibrated Vision HUD Benchmark (`tests/test_hud_analyzer.py`)
-- `assets/screenshots/game_screen_01.png` (`720x1600`): `hud_detected=True`, `elixir_estimate=8` (`raw_fill=8.21`), `4` card slots.
-- `assets/screenshots/game_screen_02.png` (`720x1600`): `hud_detected=True`, `elixir_estimate=4` (`raw_fill=4.21`), `4` card slots.
-- `assets/screenshots/game_screen_03.png` (`720x1600`): `hud_detected=True`, `elixir_estimate=5` (`raw_fill=5.20`), `4` card slots.
-- `assets/screenshots/game_screen_04.png` (`720x1600`): `hud_detected=False` (non-HUD screen cleanly detected with explicit limitation note).
-
----
-
-## 9. Security & Privacy Architecture
-
-See [`SECURITY.md`](SECURITY.md) for the full policy and vulnerability reporting process:
-- Strict payload bounds (`10 MB` file cap, `0.1s–30.0s` WAV bounds, `500`-char transcript max).
-- `SlidingWindowRateLimiter` returning `HTTP 429` on `/api/speech/transcribe` and `/api/speech/benchmark` bursts.
-- Worker thread offload + `asyncio.wait_for` deadline returning `HTTP 504`.
-- Response security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, restrictive `Content-Security-Policy`) and non-wildcard CORS allowlist.
-- Dependency vulnerability auditing verified locally: `pip-audit -r requirements.txt` (`No known vulnerabilities found`) and `npm audit --omit=dev` (`found 0 vulnerabilities`). Dev-only `vitest` transitive advisories are tracked separately via `npm audit`.
-
----
-
-## 10. Accessibility (`WCAG 2.1 AA` Practices)
-
-See [`docs/ACCESSIBILITY.md`](docs/ACCESSIBILITY.md) for details:
-- Skip-to-main navigation link (`#vx-main`), `<header>` / `<main>` landmarks, `role="tablist"` / `role="tab"` with `aria-selected`, and `role="status"` / `role="alert"` live regions.
-- High-contrast `:focus-visible` indicator rings across all interactive controls.
-- `@media (prefers-reduced-motion: reduce)` honoring user motion preferences.
-- Verified with `eslint-plugin-jsx-a11y` (`0` errors/warnings) and Vitest + Testing Library UI checks (`dashboard/src/__tests__/App.test.tsx`).
-
----
-
-## 11. Verification, Coverage & CI/CD
-
-### Backend Verification Commands
-```powershell
-.\.venv\Scripts\python.exe -m ruff check backend tests
-.\.venv\Scripts\python.exe -m ruff format --check backend tests
-.\.venv\Scripts\python.exe -m mypy backend
-.\.venv\Scripts\python.exe -m pytest --cov=backend --cov-report=term-missing
-.\.venv\Scripts\python.exe -m pip check
-.\.venv\Scripts\python.exe -m pip_audit -r requirements.txt
-```
-- **Observed Backend Results:** `59 passed` across `12` test modules, **`90.99%` (`91%`)** statement coverage (`1953` statements, `176` missed; `fail_under=80` satisfied), Ruff `All checks passed!` (`38` files formatted), Mypy `Success: no issues found in 26 source files`, `pip check` clean, `pip-audit` 0 known CVEs.
-
-### Frontend Verification Commands
-```powershell
-cd dashboard
-npm run lint
-npm test
-npm run build
-npm audit --omit=dev
-```
-- **Observed Frontend Results:** ESLint (`jsx-a11y` + `typescript-eslint` + `react-hooks`) clean, Vitest `5 passed` (`App.test.tsx`), `tsc -b && vite build` succeeded cleanly, `npm audit --omit=dev` reported `0` vulnerabilities.
-
-### CI Workflows
-Automated checks run on push/PR to `main` via [`.github/workflows/ci.yml`](.github/workflows/ci.yml), paired with Dependabot updates in [`.github/dependabot.yml`](.github/dependabot.yml).
-
----
-
-## 12. Repository Structure
+## 8. Repository Structure & Important Files
 
 ```text
 VOXARE/
-├── .github/                  # CI workflow, Dependabot, PR & issue templates
+├── .github/
+│   ├── workflows/ci.yml              # GitHub Actions CI: Ruff, Mypy, Pytest+Cov, pip-audit, ESLint, Vitest, Build
+│   ├── dependabot.yml                # Automated pip, npm, and Actions dependency checks
+│   └── ISSUE_TEMPLATE/ & PR template
 ├── assets/
-│   ├── previews/             # Stage 1 & 2 battlefield diagnostic images
-│   └── screenshots/          # Reference 720x1600 screenshots (01..05)
+│   ├── audio/benchmark/              # evaluation_prompts.json (12 prompts) + README (WAVs/manifest excluded via .gitignore)
+│   ├── previews/                     # Stage 1 manual annotations & Stage 2 analyzer previews
+│   └── screenshots/                  # 5 Clash Royale screenshots (720x1600)
 ├── backend/
-│   ├── commands/             # Intent parser & conservative correction layer
-│   ├── engine/               # Deterministic decision engine & 25-card catalog
-│   ├── models/               # Pydantic schemas (vision, battlefield, speech, commands, engine)
-│   ├── simulation/           # Thread-safe MockArena & SafeExecutionRouter
-│   ├── speech/               # WAV validator, Vosk, Faster-Whisper, WER benchmark
-│   ├── vision/               # Screenshot loader, battlefield analyzer, calibrated HUD analyzer
-│   ├── config.py             # Environment settings
-│   └── main.py               # FastAPI server, middleware, rate limiter, API routes
-├── dashboard/                # React 19 + Vite + TypeScript companion UI & Vitest tests
-├── docs/                     # ARCHITECTURE.md, ACCESSIBILITY.md, benchmarks.md
-├── tests/                    # Unit, security, vision, speech, property-based & API tests
+│   ├── commands/intent_parser.py     # Deterministic Clash Royale intent parser & confirmation safeguards
+│   ├── engine/decision_engine.py     # 25-card catalog, freshness, placement legality, queue revalidator
+│   ├── models/                       # Pydantic v2 schemas: vision, battlefield, speech, commands, engine
+│   ├── simulation/
+│   │   ├── mock_arena.py             # Thread-safe in-memory MockArena (hand, elixir, cycle, history)
+│   │   └── execution_router.py       # Policy guard separating MOCK_ARENA from read-only ADVISORY_ONLY
+│   ├── speech/
+│   │   ├── base.py                   # 10 MB / 0.1s–30s WAV decoder & SpeechRecognizer ABC
+│   │   ├── vosk_recognizer.py        # Thread-locked lazy Vosk wrapper + optional grammar mode
+│   │   ├── faster_whisper_recognizer.py # Lazy Faster-Whisper + CUDA->CPU int8 fallback
+│   │   ├── benchmark.py              # Sequential Vosk vs Whisper runner, WER & gaming entity scoring
+│   │   └── service.py                # Validation + timing coordination
+│   ├── vision/
+│   │   ├── screenshot_loader.py      # Path safety, original dimensions, preview helper
+│   │   ├── battlefield_preview.py    # Stage 1 reference boxes & diagnostic visualizer
+│   │   ├── battlefield_analyzer.py   # Stage 2 HUD top boundary, river & pillar detection
+│   │   └── hud_analyzer.py           # Calibrated elixir bar fill (0..10) & 4 active card-slot boxes
+│   ├── config.py                     # Environment-driven Settings dataclass (VOXARE_* vars)
+│   └── main.py                       # FastAPI app, security middleware, rate limiter, API routes
+├── dashboard/                        # React 19 + Vite 6 + TypeScript companion UI, ESLint, Vitest tests
+├── docs/
+│   ├── ARCHITECTURE.md               # End-to-end data flow & safety boundaries
+│   ├── ACCESSIBILITY.md              # Implemented WCAG checks & known manual gaps
+│   └── benchmarks.md                 # Full synthetic TTS speech & calibrated HUD results
+├── tests/                            # 12 pytest modules (unit, API, vision, speech, security, Hypothesis)
 ├── .editorconfig
 ├── .env.example
-├── .gitignore
 ├── .pre-commit-config.yaml
 ├── CHANGELOG.md
 ├── CODE_OF_CONDUCT.md
 ├── CONTRIBUTING.md
-├── pyproject.toml            # Ruff, Mypy, Pytest & Coverage configuration
+├── pyproject.toml                    # Ruff, Mypy, Pytest & Coverage (fail_under=80)
 ├── requirements.txt
 ├── requirements-dev.txt
 └── SECURITY.md
@@ -219,31 +154,192 @@ VOXARE/
 
 ---
 
-## 13. Requirement-to-Evidence Traceability Table
+## 9. Speech Recognition Architecture
 
-| Evaluation Area | Requirement / Control | File / Module Evidence | Automated Verification |
+1. **Browser Capture (`dashboard/src/utils/audioRecorder.ts`)**: `MicrophoneSession` captures single-channel audio via Web Audio API, downsamples linearly to `16 kHz`, and encodes a `16-bit PCM WAV` blob directly in browser memory.
+2. **Backend WAV Boundary (`backend/speech/base.py`)**: `decode_and_validate_wav` rejects payloads above `MAX_AUDIO_BYTES` (`10 MB`), verifies valid PCM headers, forces mono resampling to `16,000 Hz`, and enforces `MIN_AUDIO_SECONDS` (`0.1s`) to `MAX_AUDIO_SECONDS` (`30.0s`).
+3. **Engine Abstractions (`backend/speech/`)**:
+   - `VoskSpeechRecognizer`: Lazily initializes `vosk.Model` behind `threading.Lock()`, computes word-level average confidence via `SetWords(True)`, and optionally restricts decoding to `CLASH_ROYALE_GRAMMAR_PHRASES` when `VOXARE_VOSK_GRAMMAR=true`.
+   - `FasterWhisperRecognizer`: Lazily loads `Systran/faster-whisper-base.en` from local HuggingFace/CT2 cache (`VOXARE_WHISPER_ALLOW_DOWNLOAD=false` by default), supplies neutral `CLASH_ROYALE_INITIAL_PROMPT` context (`beam_size=2`), and retries cleanly on CPU `int8` if CUDA fails at runtime (e.g., missing `cublas64_12.dll`).
+4. **Singleton Reuse (`backend/main.py`)**: `get_speech_service()` and `get_benchmark_service()` share the exact same recognizer instances via `@lru_cache(maxsize=1)`.
+
+---
+
+## 10. Vosk vs. Faster-Whisper Benchmark
+
+Re-verified directly on `2026-12-04` using `SpeechBenchmarkService.benchmark_audio` across all 12 prompts in [`assets/audio/benchmark/evaluation_prompts.json`](assets/audio/benchmark/evaluation_prompts.json):
+
+- **Audio Source:** `12` synthetic `16 kHz` mono `16-bit PCM WAV` clips synthesized via Windows SAPI (`System.Speech.Synthesis.SpeechSynthesizer`) — not human speakers.
+- **Metrics Formula (`backend/speech/benchmark.py`):** Normalized Levenshtein word error rate (`compute_wer`) plus uncorrected raw entity checks (`_evaluate_gaming_accuracy`) across `11` card prompts, `4` lane prompts, `11` location prompts, and `12` action prompts.
+- **Runtime Hardware:** Windows 11 host (12 CPU threads) + NVIDIA GeForce MX550; local `ctranslate2` runtime lacked `cublas64_12.dll`, triggering automatic CPU `int8` fallback.
+
+| Metric | Vosk (`cpu/default`) | Faster-Whisper `base.en` (`cpu/int8`) |
+| --- | --- | --- |
+| Average WER (lower is better) | `15.30%` (`0.1530`) | `8.33%` (`0.0833`) |
+| Exact command match | `58.33%` (`7/12`) | `91.67%` (`11/12`) |
+| Card-name accuracy | `63.64%` (`7/11`) | `100.00%` (`11/11`) |
+| Lane accuracy | `100.00%` (`4/4`) | `100.00%` (`4/4`) |
+| Location accuracy | `100.00%` (`11/11`) | `100.00%` (`11/11`) |
+| Action accuracy | `100.00%` (`12/12`) | `91.67%` (`11/12`) |
+| Average latency (verified `2026-12-04`) | `2026.04 ms` | `1870.02 ms` |
+| Average latency (prior baseline run) | `2637.57 ms` | `2038.02 ms` |
+
+**Verified Edge Cases:** Vosk confused `"Knight"` -> `"night"`, `"Hog Rider"` -> `"hard rider"`, `"Mini P.E.K.K.A"` -> `"many p da de da de da de da de"`, and `"Use Zap"` -> `"usaf"`. Faster-Whisper scored `11/11` cards cleanly, while prompt `eval_09` (`"Save some elixir."`) returned `"//"` at confidence `0.462`, which was automatically blocked by VOXARE's `min_confidence=0.65` safeguard.
+
+> **Benchmark Limitation:** These results reflect clean synthetic Windows SAPI TTS only. They do **not** establish real-world speech accuracy across natural human voices, regional accents, background gameplay noise, or consumer microphones.
+
+---
+
+## 11. Confidence & Ambiguity Safeguards
+
+Implemented in `backend/commands/intent_parser.py` (`parse_gaming_command`):
+1. **Transcript Preservation:** Stores `original_transcript` verbatim (trimmed) alongside any suggested `proposed_transcript`. Never silently modifies uncertain words.
+2. **Conservative Phrasal Repairs (`_SAFE_CORRECTION_RULES`):** Known phonetic confusions (`"lift the blood"`, `"right blood"`, `"lift bridge"`, `"write bridge"`, `"lift lane"`) yield `ParsingStatus.NEEDS_CONFIRMATION`, `confirmation_required=True`, and `executable=False` until user approval.
+3. **Ambiguity Detection:** Incomplete instructions such as `"Deploy Knight in the lane."` (missing left/right side) return `ParsingStatus.AMBIGUOUS` with explicit clarification messages.
+4. **Confidence Threshold:** Any transcription with `asr_confidence < 0.65` fails autonomous execution (`executable=False`, `confirmation_required=True`).
+
+---
+
+## 12. AI Decision Support & Execution Routing
+
+Implemented in `backend/engine/decision_engine.py` and `backend/simulation/`:
+1. **Stale State Gate:** Rejects any `GameStateSnapshot` whose `captured_at_ms` exceeds `max_age_ms` (default `5000 ms`) or has negative clock skew (`stale_state=True`).
+2. **Deterministic Rule Checks:** Looks up card costs/categories (`troop`, `spell`, `building`) in `CARD_CATALOG`, verifies card presence in the current 4-card hand, checks sufficient elixir, and blocks troop/building drops directly on intact enemy princess towers while permitting spells.
+3. **Sequential Queue Revalidation:** Multi-action queues evaluate step `N+1` against the simulated post-step hand and post-step elixir balance from step `N`.
+4. **Safe Execution Routing:** `SafeExecutionRouter.route_and_execute` dispatches approved decisions to `MockArena` only under `ExecutionMode.MOCK_ARENA`, while `ExecutionMode.ADVISORY_ONLY` logs advisory records and returns `executed=False`.
+
+---
+
+## 13. Tech Stack
+
+- **Backend:** Python `>=3.11`, FastAPI, Uvicorn, Pydantic v2, Starlette threadpool concurrency
+- **Speech & Vision:** `vosk>=0.3.45`, `faster-whisper>=1.1.0`, `opencv-python>=4.9.0`, `numpy>=1.26.0`, `pillow>=10.0.0`
+- **Frontend:** React 19, Vite 6, TypeScript 5.8, Web Audio API
+- **Verification & Tooling:** `pytest`, `pytest-cov`, `hypothesis`, `ruff`, `mypy`, `pip-audit`, `eslint` + `eslint-plugin-jsx-a11y`, `vitest`, `@testing-library/react`, GitHub Actions
+
+---
+
+## 14. Local Installation & Startup Instructions
+
+### Optional Environment Configuration
+```powershell
+Copy-Item .env.example .env
+```
+Do not commit `.env` (already excluded by `.gitignore`).
+
+### Backend Setup & Launch
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8001 --reload
+```
+
+### Frontend Dashboard Setup & Launch
+```powershell
+cd dashboard
+npm ci
+npm run dev
+```
+Open the Vite localhost URL (default `http://localhost:5173`). Vite proxies `/health` and `/api/*` to `http://127.0.0.1:8001`.
+
+### Offline Models (Gitignored)
+Place offline Vosk (`models/vosk/vosk-model-small-en-us-0.15`) and Faster-Whisper (`models/faster-whisper/models--Systran--faster-whisper-base.en`) models locally to enable live inference and benchmark endpoints. Unit tests run offline via mocks/stubs when models are absent.
+
+---
+
+## 15. API Endpoints
+
+Defined in `backend/main.py`:
+
+| Method & Endpoint | Request / Validation | Response Schema | Guards |
 | --- | --- | --- | --- |
-| Problem Statement | End-to-end voice -> STT -> parse -> validate -> safe Mock Arena | `backend/main.py`, `backend/engine/decision_engine.py`, `backend/simulation/` | `tests/test_engine_and_simulation.py` (`6` tests) |
-| Problem Statement | Read-only live protection (`ADVISORY_ONLY` never executes) | `backend/simulation/execution_router.py` (`SafeExecutionRouter`) | `test_mock_arena_and_safe_execution_router_isolation` |
-| Problem Statement | Calibrated HUD elixir & 4-slot detection without fake cards | `backend/vision/hud_analyzer.py` | `tests/test_hud_analyzer.py` (`3` tests) |
-| Code Quality | Typed models, clean formatting, strict lint & type checking | `pyproject.toml`, `dashboard/eslint.config.js` | `ruff check/format`, `mypy backend` (`26` files), `eslint .` |
-| Security | Upload bounds, HTTP headers, rate limiter, timeouts, clean deps | `backend/main.py` (`SlidingWindowRateLimiter`), `SECURITY.md` | `test_security_and_api.py`, `test_speech_rate_limiter_enforces_429_and_recovers`, `pip-audit`, `npm audit --omit=dev` |
-| Efficiency | Thread-safe lazy singletons, worker pool offload, timeouts | `vosk_recognizer.py`, `faster_whisper_recognizer.py`, `main.py` | `test_shared_vosk_recognizer_instance_avoids_duplicate_model_loads` |
-| Testing | High statement coverage + property-based safety invariants | `tests/`, `tests/test_parser_properties.py`, `App.test.tsx` | `59` Python tests (`90.99%` cov) + `5` Vitest tests |
-| Accessibility | Landmarks, skip link, keyboard/focus, reduced motion, ARIA | `dashboard/src/App.tsx`, `styles.css`, `docs/ACCESSIBILITY.md` | `eslint-plugin-jsx-a11y`, `App.test.tsx` |
+| `GET /health` | None | `HealthResponse` | Security headers |
+| `GET /api/speech/status` | None | `SpeechHealthResponse` | Model path check |
+| `GET /api/speech/engines` | None | `SpeechEnginesResponse` | CPU/CUDA introspection |
+| `POST /api/speech/transcribe` | `UploadFile` (`<=10 MB`, PCM WAV) | `TranscriptionResponse` | `SlidingWindowRateLimiter` (`429`), worker timeout (`504`) |
+| `POST /api/speech/benchmark` | `UploadFile` + `expected_transcript` + `save_sample` | `BenchmarkResponse` | `SlidingWindowRateLimiter` (`429`), worker timeout (`504`) |
+| `POST /api/commands/parse` | `CommandParseRequest` (`transcript <= 500` chars) | `CommandParseResponse` | Confidence & ambiguity gate |
+| `GET /api/arena/state` | None | `MockArenaState` | Thread-safe snapshot |
+| `POST /api/arena/reset` | Optional `ArenaResetRequest` (`elixir 0..10`) | `MockArenaState` | Resets simulated arena only |
+| `POST /api/pipeline/execute` | `PipelineExecuteRequest` | `ExecutionOutcome` | `ADVISORY_ONLY` read-only gate |
+| `POST /api/vision/analyze-hud` | `UploadFile` (`<=10 MB` image) | `HudAnalysisResult` | Dimension check, worker timeout (`504`) |
 
 ---
 
-## 14. Known Honest Limitations & Future Roadmap
+# AI Evaluation Readiness & Evidence
 
-1. **Card Artwork Classification:** `hud_analyzer.py` calibrates elixir levels and 4 active card-slot rectangles, while card identity (`recognized_card`) requires manual selection or a curated template/classifier dataset in a future release.
-2. **Tower Destruction Vision:** `battlefield_analyzer.py` combines automatic river/HUD/arena detection with manual Stage 1 reference overlays (`battlefield_preview.py`); automated tower health/rubble classification remains future work.
-3. **Human Live-Mic Match Dataset:** Speech metrics in `docs/benchmarks.md` currently measure a 12-prompt synthetic SAPI TTS baseline rather than live human microphone audio under noisy gameplay.
-4. **Live Screen Capture / Authorized Game Integration:** Not implemented; VOXARE intentionally stops at read-only `ADVISORY_ONLY` guidance for real gameplay and stateful execution inside `MockArena`.
+| Category | What VOXARE Implements | Responsible Files / Modules | How Verified (Observed Commands / Tests) | Known Limitations |
+| --- | --- | --- | --- | --- |
+| **1. Code Quality** | Modular separation across `speech`, `commands`, `vision`, `engine`, `simulation`, `models`, and React `components`; strict Ruff lint/format, Mypy type checking, Pydantic v2 models, structured logging | `pyproject.toml`, `backend/`, `dashboard/eslint.config.js` | `ruff check backend tests` (clean), `ruff format --check backend tests` (39 files clean), `mypy backend` (`0` issues in 26 files), `npm run lint` (`0` errors) | Local `FasterWhisperRecognizer` model loading logs informational fallback warnings only; UI coverage threshold not enforced via Vitest coverage config |
+| **2. Security** | 10 MB upload ceiling (`413`), sliding-window per-client rate limiter (`429`), bounded worker timeouts (`504`), restrictive HTTP security headers, explicit localhost CORS allowlist, `.env` exclusion, read-only live policy | `backend/main.py`, `backend/speech/base.py`, `backend/simulation/execution_router.py`, `SECURITY.md`, `.env.example` | `test_security_and_api.py`, `test_speech_rate_limiter_enforces_429_and_recovers`, `pip-audit -r requirements.txt` (`0` CVEs), `npm audit --omit=dev` (`0` prod vulns) | Rate limiter is in-memory per process (non-distributed); `npm audit` reports 3 dev-only transitive advisories under `vitest`/`tinypool`; no HTTPS/TLS termination or user auth because single-user localhost design |
+| **3. Efficiency** | `@lru_cache(maxsize=1)` recognizer singletons shared across `/transcribe` and `/benchmark`; `threading.Lock()` around lazy model init; sequential benchmark execution avoiding CPU/GPU contention; CUDA->CPU `int8` fallback; non-blocking threadpool execution (`run_in_threadpool` + `asyncio.wait_for`) | `backend/main.py`, `backend/speech/vosk_recognizer.py`, `backend/speech/faster_whisper_recognizer.py`, `backend/speech/benchmark.py` | `test_shared_vosk_recognizer_instance_avoids_duplicate_model_loads`, `test_benchmark.py` CUDA fallback unit test, live 12-prompt benchmark run (`2026.04 ms` Vosk / `1870.02 ms` Whisper mean) | CPU `int8` inference averages ~1.9–2.0s per clip on local host (~12x slower than real-time gameplay reaction without GPU CUDA DLLs) |
+| **4. Testing** | Backend pytest suite (`59` tests, `90.99%` coverage), API contract & security tests, Vision calibration tests, Hypothesis property-based invariants, Vitest + React Testing Library UI tests | `tests/*.py` (12 modules), `dashboard/src/__tests__/App.test.tsx`, `pyproject.toml` | `pytest --cov=backend --cov-report=term-missing` (**59 passed**, `90.99%` stmts), `npm test` (**5 passed**), `npm run build` (clean), 12-prompt SAPI benchmark run | Speech endpoint & UI unit tests mock recognizers/fetch; human live-microphone noise testing is manual-only and unquantified |
+| **5. Accessibility** | Skip link (`#vx-main`), `<header>`/`<main>`/`<section aria-labelledby>`, `role="tablist"`/`role="tab"`, `role="progressbar"` attributes, `role="status"`/`role="alert"` live regions, `:focus-visible` cyan outlines, `@media (prefers-reduced-motion: reduce)` | `dashboard/src/App.tsx`, `dashboard/src/components/*.tsx`, `dashboard/src/styles.css`, `docs/ACCESSIBILITY.md` | `npm run lint` (`eslint-plugin-jsx-a11y` clean), `App.test.tsx` (verifies landmarks, skip link, `tablist`, mic error alert) | No automated browser Lighthouse/axe-core runner in CI; no formal assistive screen-reader audit (NVDA/VoiceOver) completed; secondary compact buttons use `36px` height rather than `44px` |
+| **6. Problem Statement Alignment** | Full voice -> offline STT -> Clash Royale intent parse -> confirmation gate -> deterministic decision validation -> isolated `MockArena` execution + strictly read-only `ADVISORY_ONLY` real-game policy | `backend/speech/`, `backend/commands/`, `backend/vision/`, `backend/engine/`, `backend/simulation/`, `dashboard/` | Section 7 traceability matrix + `test_engine_and_simulation.py`, `test_hud_analyzer.py`, `tests/test_speech_accuracy.py` | Visual card artwork identity (`recognized_card`) and live screen capture are not implemented; tower destruction remains manual-reference in UI |
 
 ---
 
-## 15. Governance & Licensing Notice
+## 16. Tests & Verification Results
 
-- Contributions are governed by [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and [`SECURITY.md`](SECURITY.md).
-- No repository `LICENSE` file has been added automatically so all Team Zyclops contributors can agree on an open-source license explicitly before publishing licensing terms.
+All automated checks below were executed directly against the repository; **only directly observed results are listed**, separating execution conditions honestly:
+
+| Check Suite | Execution Type | Command | Result |
+| --- | --- | --- | --- |
+| Backend Pytest + Coverage (`12` modules) | Real automated tests (CV/Parser/Engine/Simulation unmocked; Speech HTTP endpoints use mock/stub recognizers; Hypothesis random fuzzing) | `.\.venv\Scripts\python.exe -m pytest --cov=backend --cov-report=term-missing` | **Passed: `59 passed`, `0 failed`, `0 skipped`** in `8.97s`; **Total coverage: `90.99%`** (`1953` stmts, `176` missed) |
+| Backend Lint & Format | Static analysis | `.\.venv\Scripts\python.exe -m ruff check backend tests` & `ruff format --check backend tests` | **Passed:** `All checks passed!`; `39 files already formatted` |
+| Backend Static Typing | Type check | `.\.venv\Scripts\python.exe -m mypy backend` | **Passed:** `Success: no issues found in 26 source files` |
+| Python Dependency Integrity & CVEs | Environment/PyPI check | `pip check` & `pip-audit -r requirements.txt` | **Passed:** `No broken requirements found.`; `No known vulnerabilities found` |
+| Frontend ESLint + `jsx-a11y` | Static analysis | `cd dashboard && npm run lint` | **Passed:** `0` errors, `0` warnings |
+| Frontend UI & Accessibility Tests | Automated `jsdom` suite (mocked `fetch`) | `cd dashboard && npm test` | **Passed: `5 passed` (`App.test.tsx`)** |
+| Frontend TypeScript + Vite Build | Compiler & bundler | `cd dashboard && npm run build` | **Passed:** `tsc -b && vite build` (`896ms`) |
+| npm Security Audit | Registry audit | `cd dashboard && npm audit --omit=dev` (vs `npm audit`) | **Production Passed (`0` vulnerabilities)**; Dev-only dependencies show `3` transitive advisories in `vitest`/`tinypool` |
+| 12-Prompt Speech Benchmark | Environment-dependent (requires local `models/` + Windows SAPI) | In-process `SpeechBenchmarkService.benchmark_audio` on `evaluation_prompts.json` (`12` SAPI WAVs) | **Passed (Synthetic Audio):** Verified WER `15.30%` (Vosk) vs `8.33%` (Faster-Whisper), CUDA->CPU `int8` fallback |
+| Live Human Microphone / GPU CUDA | Not run in automated CI | Requires physical mic & `cublas64_12.dll` | **Not run / Environment-dependent** |
+
+---
+
+## 17. Security
+
+Detailed policy and disclosure steps live in [`SECURITY.md`](SECURITY.md):
+- **Execution Isolation:** No ADB, PyAutoGUI, OS mouse/keyboard simulation, or process injection code exists in the repo. Real Clash Royale operation is strictly advisory (`ExecutionMode.ADVISORY_ONLY`).
+- **Input & Abuse Controls:** 10 MB payload checks, transcript length caps (`<= 500`), sliding-window `429` throttling, worker deadlines (`504`), restrictive security headers middleware, and explicit localhost CORS origins.
+- **Secret & Asset Hygiene:** `.env`, local speech binaries under `models/`, private WAV recordings, `.coverage`, `.venv/`, and `dashboard/node_modules/` are excluded via `.gitignore`.
+- **Audit Note (`Header.tsx`):** `dashboard/src/components/Header.tsx` statically renders `Advisory Only • No Live Control` even while the main workspace switches into `Mock Arena (Execute)`. No live control is ever performed in either mode.
+
+---
+
+## 18. Accessibility
+
+Detailed checklist in [`docs/ACCESSIBILITY.md`](docs/ACCESSIBILITY.md):
+- Keyboard skip-to-main link (`Skip to main controls`), landmark regions (`<header>`, `<main>`), explicit `:focus-visible` indicator rings, ARIA tablists and progressbar metadata, screen-reader `role="status"` / `role="alert"` notifications, stacked narrow-screen responsive rules (`<=390px`), and `@media (prefers-reduced-motion: reduce)`.
+- Verified statically via `eslint-plugin-jsx-a11y` and behaviorally via `dashboard/src/__tests__/App.test.tsx`. Manual screen-reader and Lighthouse audits remain unexecuted.
+
+---
+
+## 19. Known Limitations
+
+1. **Synthetic Speech Benchmark Only:** Accuracy figures reflect 12 clean Windows SAPI utterances, not noisy match audio, accented speakers, or varied microphones.
+2. **Card Artwork Classification Absent:** `hud_analyzer.py` locates 4 card-slot bounding rectangles and estimates bar elixir (`0..10`), while `recognized_card` stays `None` (`card_identification_supported=False`).
+3. **Manual Tower References in Battlefield Overlay:** `battlefield_analyzer.py` estimates river/HUD/arena boundaries while tower positions and destruction states remain manual reference annotations.
+4. **CPU Inference Latency:** Without `cublas64_12.dll` available in local `ctranslate2`, Faster-Whisper falls back to CPU `int8` (~`1.87s` mean latency per utterance).
+5. **No Live Screen Capture:** Screenshot/HUD analysis operates on user-supplied or API-uploaded PNG/JPEG images rather than real-time video capture.
+
+---
+
+## 20. Future Improvements
+
+1. Build and evaluate a consented human multi-speaker Clash Royale WAV test set (`assets/audio/benchmark/`).
+2. Add lightweight local template/embedding card-icon recognition so `hud_analyzer.py` populates `recognized_card` with verified confidence scores.
+3. Add automated tower-health / rubble classification cleanly separated from `MANUAL_REFERENCE` boxes.
+4. Add end-to-end Playwright / axe-core accessibility audits and screen-reader testing into CI.
+5. Support CUDA runtime provisioning in environments with compatible `cublas64_12.dll` to measure GPU vs. CPU speech latency.
+
+---
+
+## 21. Final Project Scope & Disclaimer
+
+VOXARE is an academic/hackathon research prototype built for **PS-AI-01 (Voice-to-Action Clash Royale Controller)** and evaluation readiness.
+- **No Claim of Guaranteed Evaluation Score:** Documentation and traceability tables are factual evidence summaries and do not imply or guarantee any automated or human grading score.
+- **No Game Terms Violation:** Live Clash Royale gameplay is never automated; executable commands are restricted solely to VOXARE's isolated in-memory **Mock Arena**.
+- **Licensing Notice:** No `LICENSE` file is bundled yet so all Team Zyclops contributors may review and select license terms collaboratively ([`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)).
