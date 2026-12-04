@@ -97,6 +97,16 @@ Invoke-RestMethod -Uri http://127.0.0.1:8000/health
 python -m pytest
 ```
 
+### 5. Run the frontend dashboard
+
+In a second PowerShell terminal (keep the FastAPI backend running for `GET /health` checks):
+
+```powershell
+cd dashboard
+npm install
+npm run dev
+```
+
 ---
 
 ## Documentation
