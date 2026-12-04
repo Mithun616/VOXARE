@@ -84,14 +84,14 @@ export function App() {
         setHealthInfo(data);
         setLastChecked(currentTimeString());
         if (logResult) {
-          appendEvent("system", `Backend GET /health responded OK (${data.service} v${data.version}).`);
+          appendEvent("system", `Backend /health OK (${data.service} v${data.version}).`);
         }
       } catch {
         setBackendStatus("disconnected");
         setHealthInfo(null);
         setLastChecked(currentTimeString());
         if (logResult) {
-          appendEvent("system", "Backend GET /health unreachable (status: Disconnected).");
+          appendEvent("system", "Backend /health unreachable (Disconnected).");
         }
       } finally {
         window.clearTimeout(timeoutId);
@@ -121,7 +121,7 @@ export function App() {
         listenTimerRef.current = null;
       }
       setIsListening(false);
-      appendEvent("voice", "Simulated voice listening cancelled.");
+      appendEvent("voice", "Simulated listening cancelled.");
       return;
     }
 
@@ -138,7 +138,7 @@ export function App() {
       setIsListening(false);
       listenTimerRef.current = null;
 
-      appendEvent("voice", `Simulated transcript captured: "${nextPreset.spokenText}"`);
+      appendEvent("voice", `Simulated capture: "${nextPreset.spokenText}"`);
       appendEvent(
         "validation",
         `${nextEval.statusLabel}: ${nextEval.cardName} → ${nextEval.targetLabel}`
@@ -154,7 +154,7 @@ export function App() {
     setIsListening(false);
     setSelectedPreset(preset);
     const nextEval = evaluateSimulatedCommand(preset, activeScenario);
-    appendEvent("voice", `Selected simulated preset: "${preset.spokenText}"`);
+    appendEvent("voice", `Preset selected: "${preset.spokenText}"`);
     appendEvent(
       "validation",
       `${nextEval.statusLabel}: ${nextEval.cardName} → ${nextEval.targetLabel}`
@@ -165,20 +165,20 @@ export function App() {
     const target = SAMPLE_SCENARIOS.find((s) => s.id === scenarioId);
     if (!target) return;
     setSelectedScenarioId(target.id);
-    appendEvent("vision", `Switched reference screenshot to ${target.label}.`);
+    appendEvent("vision", `Switched sample to ${target.label}.`);
   };
 
   return (
-    <div className="vx-shell">
-      <Header
-        backendStatus={backendStatus}
-        healthInfo={healthInfo}
-        lastChecked={lastChecked}
-        onRefreshHealth={() => void checkBackendHealth(true)}
-      />
+    <div className="vx-companion-frame">
+      <div className="vx-companion-shell">
+        <Header
+          backendStatus={backendStatus}
+          healthInfo={healthInfo}
+          lastChecked={lastChecked}
+          onRefreshHealth={() => void checkBackendHealth(true)}
+        />
 
-      <main className="vx-dashboard-grid">
-        <div className="vx-col-main">
+        <main className="vx-companion-stack">
           <VoiceCommandPanel
             isListening={isListening}
             recognizedCommand={selectedPreset.spokenText}
@@ -188,24 +188,45 @@ export function App() {
             onSelectPreset={handleSelectPreset}
           />
 
-          <CardPanel scenario={activeScenario} activeCardName={selectedPreset.cardName} />
+          <section className="vx-panel">
+            <div className="vx-panel-header">
+              <div className="vx-panel-heading">
+                <h2 className="vx-panel-title">Game Context</h2>
+                <span className="vx-tag vx-tag-cyan">Sample + Ref</span>
+              </div>
+
+              <select
+                className="vx-select"
+                aria-label="Select sample screenshot"
+                value={activeScenario.id}
+                onChange={(e) => handleSelectScenario(e.target.value)}
+              >
+                {SAMPLE_SCENARIOS.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="vx-context-split">
+              <BattlefieldPanel
+                scenario={activeScenario}
+                regions={BATTLEFIELD_REFERENCE_REGIONS}
+                highlightedRegionId={validation.targetRegionId}
+                isCommandValid={validation.isValid}
+                compact
+              />
+
+              <CardPanel scenario={activeScenario} activeCardName={selectedPreset.cardName} />
+            </div>
+          </section>
 
           <CommandValidationPanel evaluation={validation} />
-        </div>
-
-        <div className="vx-col-side">
-          <BattlefieldPanel
-            scenario={activeScenario}
-            scenarios={SAMPLE_SCENARIOS}
-            regions={BATTLEFIELD_REFERENCE_REGIONS}
-            highlightedRegionId={validation.targetRegionId}
-            isCommandValid={validation.isValid}
-            onSelectScenario={handleSelectScenario}
-          />
 
           <ActivityLog events={activityEvents} />
-        </div>
-      </main>
+        </main>
+      </div>
     </div>
   );
 }

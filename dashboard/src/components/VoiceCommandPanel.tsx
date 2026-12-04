@@ -20,32 +20,31 @@ export function VoiceCommandPanel({
   return (
     <section className="vx-panel">
       <div className="vx-panel-header">
-        <div>
-          <h2 className="vx-panel-title">Voice Command Panel</h2>
-          <span className="vx-tag vx-tag-warn">
-            Simulated Voice Input — Offline STT (Vosk) not yet connected
-          </span>
+        <div className="vx-panel-heading">
+          <h2 className="vx-panel-title">Voice Command</h2>
+          <span className="vx-tag vx-tag-warn">Simulated Input</span>
         </div>
         <span className={`vx-state-chip ${isListening ? "is-listening" : "is-idle"}`}>
-          {isListening ? "Listening (Simulated)" : "Idle"}
+          {isListening ? "Listening..." : "Idle"}
         </span>
       </div>
 
-      <div className="vx-mic-stage">
+      <div className="vx-mic-row">
         <button
           type="button"
           className={`vx-mic-button ${isListening ? "listening" : ""}`}
           onClick={onToggleListening}
           aria-pressed={isListening}
+          aria-label="Simulate voice command capture"
         >
           <span className="vx-mic-ring" aria-hidden="true" />
           <svg
             viewBox="0 0 24 24"
-            width="34"
-            height="34"
+            width="26"
+            height="26"
             fill="none"
             stroke="currentColor"
-            strokeWidth="1.9"
+            strokeWidth="2"
             strokeLinecap="round"
             strokeLinejoin="round"
             aria-hidden="true"
@@ -55,35 +54,29 @@ export function VoiceCommandPanel({
             <line x1="12" y1="17" x2="12" y2="22" />
             <line x1="8" y1="22" x2="16" y2="22" />
           </svg>
-          <span className="vx-mic-caption">
-            {isListening ? "Simulating capture..." : "Tap to Simulate Voice"}
-          </span>
+          <span className="vx-mic-caption">{isListening ? "Stop" : "Speak"}</span>
         </button>
 
         <div className="vx-transcript-box">
           <span className="vx-field-label">Recognized Command (Simulated)</span>
           <p className="vx-transcript-text">
-            {isListening ? "Listening for simulated phrase..." : `"${recognizedCommand}"`}
+            {isListening ? "Simulating microphone capture..." : `"${recognizedCommand}"`}
           </p>
         </div>
       </div>
 
-      <div className="vx-presets">
-        <span className="vx-field-label">Quick Demo Commands</span>
-        <div className="vx-preset-grid">
-          {presets.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              className={`vx-preset-btn ${
-                preset.id === selectedPresetId ? "active" : ""
-              }`}
-              onClick={() => onSelectPreset(preset)}
-            >
-              {preset.spokenText}
-            </button>
-          ))}
-        </div>
+      <div className="vx-preset-grid" aria-label="Simulated voice presets">
+        {presets.map((preset) => (
+          <button
+            key={preset.id}
+            type="button"
+            className={`vx-preset-btn ${preset.id === selectedPresetId ? "active" : ""}`}
+            onClick={() => onSelectPreset(preset)}
+            title={preset.spokenText}
+          >
+            {preset.cardName} → {preset.targetLabel.replace(" (Ref)", "")}
+          </button>
+        ))}
       </div>
     </section>
   );

@@ -10,27 +10,21 @@ export function CardPanel({ scenario, activeCardName }: CardPanelProps) {
   const pips = Array.from({ length: scenario.maxElixir }, (_, index) => index < scenario.elixir);
 
   return (
-    <section className="vx-panel">
-      <div className="vx-panel-header">
-        <div>
-          <h2 className="vx-panel-title">Card &amp; Elixir Panel</h2>
-          <span className="vx-tag vx-tag-warn">
-            Sample Screenshot Data — Not Live OCR / Card Recognition
-          </span>
-        </div>
-        <span className="vx-next-card">
-          Next: <strong>{scenario.nextCard.name}</strong> ({scenario.nextCard.elixirCost})
-        </span>
-      </div>
-
+    <div className="vx-cards-block">
       <div className="vx-elixir-box">
         <div className="vx-elixir-head">
-          <span className="vx-field-label">Sample Elixir Available</span>
+          <span className="vx-field-label">Sample Elixir</span>
           <span className="vx-elixir-value">
-            {scenario.elixir} / {scenario.maxElixir}
+            {scenario.elixir}/{scenario.maxElixir}
           </span>
         </div>
-        <div className="vx-elixir-pips" role="progressbar" aria-valuenow={elixirPercent} aria-valuemin={0} aria-valuemax={100}>
+        <div
+          className="vx-elixir-pips"
+          role="progressbar"
+          aria-valuenow={elixirPercent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
           {pips.map((filled, idx) => (
             <span key={idx} className={`vx-elixir-pip ${filled ? "filled" : ""}`} />
           ))}
@@ -49,18 +43,24 @@ export function CardPanel({ scenario, activeCardName }: CardPanelProps) {
               }`}
             >
               <div className="vx-card-top">
-                <span className="vx-card-slot">Slot {card.slotIndex}</span>
+                <span className="vx-card-name">{card.name}</span>
                 <span className="vx-card-cost">{card.elixirCost}</span>
               </div>
-              <div className="vx-card-name">{card.name}</div>
               <div className="vx-card-meta">
                 <span>{card.category}</span>
-                <span>{affordable ? "Affordable" : "Low Elixir"}</span>
+                <span>{affordable ? "Ready" : "Low"}</span>
               </div>
             </div>
           );
         })}
       </div>
-    </section>
+
+      <div className="vx-next-row">
+        <span className="vx-tag vx-tag-warn">Sample Data</span>
+        <span className="vx-next-card">
+          Next: <strong>{scenario.nextCard.name}</strong> ({scenario.nextCard.elixirCost})
+        </span>
+      </div>
+    </div>
   );
 }

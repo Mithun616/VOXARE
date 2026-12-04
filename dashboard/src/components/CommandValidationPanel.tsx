@@ -8,11 +8,9 @@ export function CommandValidationPanel({ evaluation }: CommandValidationPanelPro
   return (
     <section className="vx-panel">
       <div className="vx-panel-header">
-        <div>
-          <h2 className="vx-panel-title">Command Validation Panel</h2>
-          <span className="vx-tag vx-tag-warn">
-            Simulated Results Only — No Live Game Control
-          </span>
+        <div className="vx-panel-heading">
+          <h2 className="vx-panel-title">Command Validation</h2>
+          <span className="vx-tag vx-tag-warn">Simulated</span>
         </div>
         <span
           className={`vx-validation-badge ${
@@ -25,7 +23,7 @@ export function CommandValidationPanel({ evaluation }: CommandValidationPanelPro
 
       <div className="vx-validation-rows">
         <div className="vx-val-item">
-          <span className="vx-field-label">Example Command</span>
+          <span className="vx-field-label">Recognised Command</span>
           <p className="vx-val-value">&ldquo;{evaluation.commandText}&rdquo;</p>
         </div>
 
@@ -35,19 +33,15 @@ export function CommandValidationPanel({ evaluation }: CommandValidationPanelPro
             <p className="vx-val-value">{evaluation.cardName}</p>
           </div>
           <div className="vx-val-item">
-            <span className="vx-field-label">Target Reference Region</span>
+            <span className="vx-field-label">Target Region</span>
             <p className="vx-val-value">{evaluation.targetLabel}</p>
           </div>
         </div>
 
-        <div className="vx-val-item">
-          <span className="vx-field-label">Validation Explanation</span>
-          <p className="vx-val-reason">{evaluation.reason}</p>
-        </div>
-
         <div className="vx-val-item vx-suggested-box">
-          <span className="vx-field-label">Suggested Action (Advisory Simulation)</span>
+          <span className="vx-field-label">Suggested Action &amp; Explanation</span>
           <p className="vx-val-suggested">{evaluation.suggestedAction}</p>
+          <p className="vx-val-reason">{evaluation.reason}</p>
         </div>
       </div>
     </section>

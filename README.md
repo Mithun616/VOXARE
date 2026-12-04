@@ -97,7 +97,7 @@ Invoke-RestMethod -Uri http://127.0.0.1:8000/health
 python -m pytest
 ```
 
-### 5. Run the frontend dashboard
+### 5. Run the frontend companion dashboard
 
 In a second PowerShell terminal (keep the FastAPI backend running for `GET /health` checks):
 
@@ -106,6 +106,14 @@ cd dashboard
 npm install
 npm run dev
 ```
+
+To open the `360–420px` companion UI in a separate side-by-side browser window (standard browser app window, not a native always-on-top overlay):
+
+```powershell
+Start-Process "msedge.exe" "--app=http://localhost:5173 --window-size=400,880"
+```
+
+*(Or replace `msedge.exe` with `chrome.exe`.)*
 
 ---
 

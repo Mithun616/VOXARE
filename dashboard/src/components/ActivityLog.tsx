@@ -8,15 +8,15 @@ export function ActivityLog({ events }: ActivityLogProps) {
   return (
     <section className="vx-panel">
       <div className="vx-panel-header">
-        <div>
+        <div className="vx-panel-heading">
           <h2 className="vx-panel-title">Activity Log</h2>
-          <span className="vx-tag vx-tag-purple">Local Demonstration Events</span>
+          <span className="vx-tag vx-tag-purple">Demo Events</span>
         </div>
-        <span className="vx-count-chip">{events.length} events</span>
+        <span className="vx-count-chip">{events.length}</span>
       </div>
 
       <ul className="vx-log-list">
-        {events.map((event) => (
+        {events.slice(0, 8).map((event) => (
           <li key={event.id} className="vx-log-item">
             <span className="vx-log-time">{event.timestamp}</span>
             <span className={`vx-log-cat cat-${event.category}`}>{event.category}</span>
