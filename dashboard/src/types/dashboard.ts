@@ -56,6 +56,7 @@ export interface TranscriptionResponse {
     | "empty_audio"
     | "invalid_audio"
     | "model_missing"
+    | "engine_unavailable"
     | "no_speech_detected"
     | "transcription_failed";
   text: string;
@@ -63,6 +64,7 @@ export interface TranscriptionResponse {
   confidence: number | null;
   duration_ms: number;
   audio_duration_seconds: number;
+  error_code?: string | null;
   message: string;
 }
 
@@ -82,12 +84,14 @@ export interface EngineBenchmarkResult {
   model_load_ms: number | null;
   device: string;
   compute_type: string;
+  error_code?: string | null;
   error_message: string | null;
 }
 
 export interface BenchmarkResponse {
   expected_transcript: string;
   audio_duration_seconds: number;
+  audio_diagnostics?: Record<string, number> | null;
   saved_sample_path: string | null;
   hardware: HardwareInfo;
   results: EngineBenchmarkResult[];

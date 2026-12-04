@@ -31,6 +31,7 @@ from backend.speech.base import (
     SpeechModelNotFoundError,
     SpeechRecognizer,
     decode_and_validate_wav,
+    preprocess_pcm16_for_asr,
 )
 from backend.speech.faster_whisper_recognizer import (
     FasterWhisperRecognizer,
@@ -214,34 +215,49 @@ class SpeechBenchmarkService:
             raw_transcript = recognizer.transcribe_pcm16(pcm_bytes, sample_rate=sample_rate).strip()
         except SpeechModelNotFoundError as exc:
             elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            device = str(getattr(recognizer, "active_device", device))
+            compute_type = str(getattr(recognizer, "active_compute_type", compute_type))
             return EngineBenchmarkResult(
                 engine=recognizer.engine_name,
                 status=TranscriptionStatus.MODEL_MISSING,
                 latency_ms=elapsed_ms,
                 device=device,
                 compute_type=compute_type,
+                error_code="model_missing",
                 error_message=str(exc),
             )
         except SpeechEngineUnavailableError as exc:
             elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            device = str(getattr(recognizer, "active_device", device))
+            compute_type = str(getattr(recognizer, "active_compute_type", compute_type))
             return EngineBenchmarkResult(
                 engine=recognizer.engine_name,
-                status=TranscriptionStatus.TRANSCRIPTION_FAILED,
+                status=TranscriptionStatus.ENGINE_UNAVAILABLE,
                 latency_ms=elapsed_ms,
                 device=device,
                 compute_type=compute_type,
+                error_code="engine_unavailable",
                 error_message=str(exc),
             )
-        except Exception:
+        except Exception as exc:
             logger.exception("Benchmark failed for speech engine '%s'", recognizer.engine_name)
             elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            device = str(getattr(recognizer, "active_device", device))
+            compute_type = str(getattr(recognizer, "active_compute_type", compute_type))
+            raw_err = str(exc).strip()
+            safe_detail = (
+                raw_err
+                if raw_err and ("\\" not in raw_err and "/" not in raw_err)
+                else type(exc).__name__
+            )
             return EngineBenchmarkResult(
                 engine=recognizer.engine_name,
                 status=TranscriptionStatus.TRANSCRIPTION_FAILED,
                 latency_ms=elapsed_ms,
                 device=device,
                 compute_type=compute_type,
-                error_message=f"{recognizer.engine_name} failed while transcribing the audio.",
+                error_code=type(exc).__name__,
+                error_message=f"{recognizer.engine_name} recognition failed ({type(exc).__name__}): {safe_detail}",
             )
 
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
@@ -290,6 +306,8 @@ class SpeechBenchmarkService:
     ) -> BenchmarkResponse:
         """Validate WAV audio once and run Vosk and faster-whisper sequentially."""
         pcm_bytes, sample_rate, audio_duration = decode_and_validate_wav(audio_bytes)
+        _, audio_diag = preprocess_pcm16_for_asr(pcm_bytes)
+        audio_diag["sample_rate"] = float(sample_rate)
         hardware = get_hardware_info()
 
         saved_rel: Optional[str] = None
@@ -316,8 +334,26 @@ class SpeechBenchmarkService:
             for r in results
             if r.status in {TranscriptionStatus.SUCCESS, TranscriptionStatus.NO_SPEECH_DETECTED}
         ]
-        if len(successful) < 2:
-            summary_note = "Comparison incomplete: one or more speech engines are unavailable or missing a local model."
+        failed = [
+            r
+            for r in results
+            if r.status
+            in {
+                TranscriptionStatus.MODEL_MISSING,
+                TranscriptionStatus.ENGINE_UNAVAILABLE,
+                TranscriptionStatus.TRANSCRIPTION_FAILED,
+            }
+        ]
+        if failed:
+            fail_parts = [
+                f"{r.engine} [{r.status.value}]"
+                + (f": {r.error_message}" if r.error_message else "")
+                for r in failed
+            ]
+            ok_names = ", ".join(r.engine for r in successful) or "none"
+            summary_note = (
+                f"Comparison incomplete — failed: {'; '.join(fail_parts)}. Completed: {ok_names}."
+            )
         elif expected_transcript.strip():
             ranked = sorted(
                 successful,
@@ -328,11 +364,15 @@ class SpeechBenchmarkService:
                 f"(WER={ranked[0].wer}, latency={ranked[0].latency_ms} ms)."
             )
         else:
-            summary_note = "Both engines completed. Provide an expected transcript to compute WER."
+            summary_note = (
+                "Both engines completed. Ground truth missing: "
+                "enter Expected Transcript to calculate WER."
+            )
 
         return BenchmarkResponse(
             expected_transcript=expected_transcript.strip(),
             audio_duration_seconds=audio_duration,
+            audio_diagnostics=audio_diag,
             saved_sample_path=saved_rel,
             hardware=hardware,
             results=results,

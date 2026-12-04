@@ -546,4 +546,155 @@ describe("VOXARE Companion Dashboard", () => {
     fireEvent.click(fallbackBtn);
     expect(engineSelect).toHaveValue("auto");
   });
+
+  it("displays 'Ground truth missing' for null WER and explicit benchmark engine failure messages", async () => {
+    vi.spyOn(audioRecorder.MicrophoneSession.prototype, "start").mockResolvedValue(undefined);
+    vi.spyOn(audioRecorder.MicrophoneSession.prototype, "stop").mockResolvedValue({
+      blob: new Blob([new Uint8Array(64)], { type: "audio/wav" }),
+      durationSeconds: 1.8,
+      rmsDbfs: -24.0,
+      peakDbfs: -9.0,
+      inputSampleRate: 48000,
+      resampler: "offline-audio-context",
+    });
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/health")) {
+        return new Response(
+          JSON.stringify({ status: "ok", service: "VOXARE", version: "0.2.0", environment: "dev" }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/speech/engines")) {
+        return new Response(
+          JSON.stringify({
+            hardware: { cpu: "TestCPU", cpu_cores: 4, cuda_available: false, cuda_device_count: 0 },
+            engines: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/arena/state")) {
+        return new Response(
+          JSON.stringify({
+            hand: ["Arrows", "Fireball", "Giant", "Minions"],
+            next_card: "Musketeer",
+            deck_cycle: ["Knight", "Valkyrie", "Archers"],
+            elixir: 8,
+            max_elixir: 10,
+            enemy_left_princess_down: false,
+            enemy_right_princess_down: true,
+            updated_at_ms: Date.now(),
+            action_history: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/speech/benchmark")) {
+        return new Response(
+          JSON.stringify({
+            expected_transcript: "",
+            audio_duration_seconds: 1.8,
+            audio_diagnostics: { rms_dbfs: -24.0, peak_dbfs: -9.0, silence_ratio: 0.25, clipped_samples: 0 },
+            saved_sample_path: null,
+            hardware: { cpu: "TestCPU", cpu_cores: 4, cuda_available: false, cuda_device_count: 0 },
+            results: [
+              {
+                engine: "vosk",
+                status: "success",
+                raw_transcript: "they play will katie",
+                normalized_transcript: "they play will katie",
+                wer: null,
+                exact_match: null,
+                card_match: null,
+                lane_match: null,
+                location_match: null,
+                action_match: null,
+                confidence: null,
+                latency_ms: 910,
+                model_load_ms: 400,
+                device: "cpu",
+                compute_type: "default",
+                error_code: null,
+                error_message: null,
+              },
+              {
+                engine: "faster-whisper",
+                status: "transcription_failed",
+                raw_transcript: "",
+                normalized_transcript: "",
+                wer: null,
+                exact_match: null,
+                card_match: null,
+                lane_match: null,
+                location_match: null,
+                action_match: null,
+                confidence: null,
+                latency_ms: 120,
+                model_load_ms: null,
+                device: "cpu",
+                compute_type: "int8",
+                error_code: "RuntimeError",
+                error_message: "faster-whisper recognition failed (RuntimeError)",
+              },
+            ],
+            summary_note: "Comparison incomplete — failed: faster-whisper [transcription_failed].",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/commands/parse")) {
+        return new Response(
+          JSON.stringify({
+            original_transcript: "they play will katie",
+            proposed_transcript: null,
+            actions: [],
+            corrections: [],
+            asr_confidence: null,
+            confirmation_required: true,
+            executable: false,
+            status: "unrecognized",
+            message: "Unrecognized",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/pipeline/execute")) {
+        return new Response(
+          JSON.stringify({
+            execution_mode: "mock_arena",
+            executed: false,
+            blocked_by_safety_policy: false,
+            decision: {
+              valid: false,
+              execution_mode: "mock_arena",
+              stale_state: false,
+              confirmation_required: true,
+              overall_reason: "Unrecognized",
+              action_details: [],
+              projected_elixir: 8,
+            },
+            records: [],
+            arena_state: null,
+            message: "Rejected",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+
+    render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /Benchmark \(Vosk vs Whisper\)/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Start microphone recording/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Stop recording/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/WER: Ground truth missing/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/\[RuntimeError\] faster-whisper recognition failed/i)).toBeInTheDocument();
+    expect(screen.getByText(/Conf: Not measured/i)).toBeInTheDocument();
+  });
 });

@@ -1,7 +1,7 @@
 """Pydantic models for offline speech recognition, engine status, and benchmarking."""
 
 from enum import Enum
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -21,6 +21,7 @@ class TranscriptionStatus(str, Enum):
     EMPTY_AUDIO = "empty_audio"
     INVALID_AUDIO = "invalid_audio"
     MODEL_MISSING = "model_missing"
+    ENGINE_UNAVAILABLE = "engine_unavailable"
     NO_SPEECH_DETECTED = "no_speech_detected"
     TRANSCRIPTION_FAILED = "transcription_failed"
 
@@ -56,6 +57,10 @@ class TranscriptionResponse(BaseModel):
         default=0.0,
         ge=0.0,
         description="Duration of the validated audio clip in seconds.",
+    )
+    error_code: Optional[str] = Field(
+        default=None,
+        description="Safe machine-readable diagnostic error code when transcription fails.",
     )
     message: str = Field(..., description="Safe human-readable status message.")
 
@@ -107,6 +112,7 @@ class EngineBenchmarkResult(BaseModel):
     model_load_ms: Optional[float] = Field(default=None, ge=0.0)
     device: str = "cpu"
     compute_type: str = "default"
+    error_code: Optional[str] = None
     error_message: Optional[str] = None
 
 
@@ -115,6 +121,7 @@ class BenchmarkResponse(BaseModel):
 
     expected_transcript: str = ""
     audio_duration_seconds: float = Field(..., ge=0.0)
+    audio_diagnostics: Optional[Dict[str, float]] = None
     saved_sample_path: Optional[str] = None
     hardware: HardwareInfo
     results: List[EngineBenchmarkResult]

@@ -304,7 +304,9 @@ export function VoiceCommandPanel({
         <div className="vx-metric-cell">
           <span className="vx-field-label">Confidence</span>
           <strong>
-            {asrConfidence !== null ? `${Math.round(asrConfidence * 100)}%` : "Not measured"}
+            {asrConfidence !== null && Number.isFinite(asrConfidence)
+              ? `${Math.round(asrConfidence * 100)}%`
+              : "Not measured"}
           </strong>
         </div>
       </div>
@@ -319,44 +321,69 @@ export function VoiceCommandPanel({
         <div className="vx-bench-results" aria-label="Live benchmark comparison results">
           <div className="vx-bench-summary">
             <span>{benchmarkResult.summary_note}</span>
+            {benchmarkResult.audio_diagnostics && (
+              <span className="vx-saved-note">
+                Audio: {benchmarkResult.audio_diagnostics.rms_dbfs?.toFixed(1) ?? "--"} dBFS RMS •{" "}
+                Peak {benchmarkResult.audio_diagnostics.peak_dbfs?.toFixed(1) ?? "--"} dBFS •{" "}
+                Silence {Math.round((benchmarkResult.audio_diagnostics.silence_ratio ?? 0) * 100)}%
+                {(benchmarkResult.audio_diagnostics.clipped_samples ?? 0) > 0
+                  ? ` • Clipped: ${benchmarkResult.audio_diagnostics.clipped_samples}`
+                  : ""}
+              </span>
+            )}
             {benchmarkResult.saved_sample_path && (
               <span className="vx-saved-note">Saved: {benchmarkResult.saved_sample_path}</span>
             )}
           </div>
 
           <div className="vx-bench-grid">
-            {benchmarkResult.results.map((item) => (
-              <div key={item.engine} className="vx-bench-card">
-                <div className="vx-bench-card-head">
-                  <strong>{item.engine}</strong>
-                  <span className="vx-bench-dev">
-                    {item.device} • {item.compute_type}
-                  </span>
-                </div>
+            {benchmarkResult.results.map((item) => {
+              const isFailure =
+                item.status === "engine_unavailable" ||
+                item.status === "model_missing" ||
+                item.status === "transcription_failed";
+              return (
+                <div key={item.engine} className="vx-bench-card">
+                  <div className="vx-bench-card-head">
+                    <strong>{item.engine}</strong>
+                    <span className="vx-bench-dev">
+                      {item.device} • {item.compute_type} • {item.status}
+                    </span>
+                  </div>
 
-                {item.error_message ? (
-                  <p className="vx-bench-err">{item.error_message}</p>
-                ) : (
-                  <>
-                    <p className="vx-bench-text">
-                      {item.raw_transcript ? `"${item.raw_transcript}"` : "(no speech detected)"}
+                  {isFailure || item.error_message ? (
+                    <p className="vx-bench-err" role="status">
+                      {item.error_code ? `[${item.error_code}] ` : ""}
+                      {item.error_message ?? `Engine reported status: ${item.status}`}
                     </p>
-                    <div className="vx-bench-metrics">
-                      <span>Latency: {item.latency_ms.toFixed(0)} ms</span>
-                      <span>
-                        WER: {item.wer !== null ? `${(item.wer * 100).toFixed(1)}%` : "--"}
-                      </span>
-                      {item.card_match !== null && (
-                        <span>Card: {item.card_match ? "Match" : "Miss"}</span>
-                      )}
-                      <span>
-                        Conf: {item.confidence !== null ? `${Math.round(item.confidence * 100)}%` : "Not measured"}
-                      </span>
-                    </div>
-                  </>
-                )}
-              </div>
-            ))}
+                  ) : (
+                    <>
+                      <p className="vx-bench-text">
+                        {item.raw_transcript ? `"${item.raw_transcript}"` : "(no speech detected)"}
+                      </p>
+                      <div className="vx-bench-metrics">
+                        <span>Latency: {item.latency_ms.toFixed(0)} ms</span>
+                        <span>
+                          WER:{" "}
+                          {item.wer !== null && Number.isFinite(item.wer)
+                            ? `${(item.wer * 100).toFixed(1)}%`
+                            : "Ground truth missing"}
+                        </span>
+                        {item.card_match !== null && (
+                          <span>Card: {item.card_match ? "Match" : "Miss"}</span>
+                        )}
+                        <span>
+                          Conf:{" "}
+                          {item.confidence !== null && Number.isFinite(item.confidence)
+                            ? `${Math.round(item.confidence * 100)}%`
+                            : "Not measured"}
+                        </span>
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

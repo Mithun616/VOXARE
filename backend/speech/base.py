@@ -130,17 +130,33 @@ def preprocess_pcm16_for_asr(pcm_bytes: bytes) -> Tuple[bytes, Dict[str, float]]
     and leaves normal-level studio/TTS audio effectively unchanged.
     """
     if not pcm_bytes:
-        return pcm_bytes, {"rms_dbfs": -96.0, "peak_dbfs": -96.0, "gain_applied": 1.0}
+        return pcm_bytes, {
+            "rms_dbfs": -96.0,
+            "peak_dbfs": -96.0,
+            "clipped_samples": 0.0,
+            "silence_ratio": 1.0,
+            "gain_applied": 1.0,
+        }
 
-    samples = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+    raw_int16 = np.frombuffer(pcm_bytes, dtype=np.int16)
+    samples = raw_int16.astype(np.float32) / 32768.0
     if len(samples) == 0:
-        return pcm_bytes, {"rms_dbfs": -96.0, "peak_dbfs": -96.0, "gain_applied": 1.0}
+        return pcm_bytes, {
+            "rms_dbfs": -96.0,
+            "peak_dbfs": -96.0,
+            "clipped_samples": 0.0,
+            "silence_ratio": 1.0,
+            "gain_applied": 1.0,
+        }
+
+    clipped_samples = int(np.sum((raw_int16 <= -32767) | (raw_int16 >= 32767)))
 
     # Subtract DC bias caused by cheap laptop/USB codec front-ends
     samples = samples - float(np.mean(samples))
 
     rms = float(np.sqrt(np.mean(samples * samples)))
     peak = float(np.max(np.abs(samples)))
+    silence_ratio = round(float(np.mean(np.abs(samples) < 0.005)), 3)
     rms_dbfs = round(20.0 * math.log10(max(rms, 1e-5)), 2)
     peak_dbfs = round(20.0 * math.log10(max(peak, 1e-5)), 2)
 
@@ -159,6 +175,8 @@ def preprocess_pcm16_for_asr(pcm_bytes: bytes) -> Tuple[bytes, Dict[str, float]]
     return conditioned.tobytes(), {
         "rms_dbfs": rms_dbfs,
         "peak_dbfs": peak_dbfs,
+        "clipped_samples": float(clipped_samples),
+        "silence_ratio": silence_ratio,
         "gain_applied": round(gain, 2),
     }
 

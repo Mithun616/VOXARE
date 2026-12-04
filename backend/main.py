@@ -276,6 +276,7 @@ async def transcribe_speech(
         )
         if allow_fallback and result.status in {
             TranscriptionStatus.MODEL_MISSING,
+            TranscriptionStatus.ENGINE_UNAVAILABLE,
             TranscriptionStatus.TRANSCRIPTION_FAILED,
         }:
             result = await asyncio.wait_for(
@@ -291,6 +292,7 @@ async def transcribe_speech(
                 engine=active_service.get_status().engine,
                 duration_ms=round(settings.speech_timeout_seconds * 1000.0, 2),
                 audio_duration_seconds=0.0,
+                error_code="timeout",
                 message="Speech transcription timed out.",
             ).model_dump(),
         )
@@ -301,6 +303,7 @@ async def transcribe_speech(
         TranscriptionStatus.EMPTY_AUDIO: 400,
         TranscriptionStatus.INVALID_AUDIO: 400,
         TranscriptionStatus.MODEL_MISSING: 503,
+        TranscriptionStatus.ENGINE_UNAVAILABLE: 503,
         TranscriptionStatus.TRANSCRIPTION_FAILED: 500,
     }
     status_code = status_code_map.get(result.status, 500)

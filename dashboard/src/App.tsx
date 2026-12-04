@@ -477,7 +477,8 @@ export function App() {
 
         const primaryHit = bench.results.find((r) => r.raw_transcript.trim()) ?? bench.results[0];
         const rawText = primaryHit?.raw_transcript ?? "";
-        const conf = primaryHit?.confidence ?? null;
+        const rawConf = primaryHit?.confidence;
+        const conf = rawConf !== null && rawConf !== undefined && Number.isFinite(rawConf) ? rawConf : null;
         setActiveEngineName(primaryHit?.engine ?? null);
         setRecognizedText(rawText);
         setAsrConfidence(conf);

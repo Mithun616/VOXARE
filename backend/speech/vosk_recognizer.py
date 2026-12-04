@@ -2,6 +2,7 @@
 
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -260,7 +261,9 @@ class VoskSpeechRecognizer(SpeechRecognizer):
             for item in parsed.get("result", []) or []:
                 if isinstance(item, dict) and "conf" in item:
                     try:
-                        word_confs.append(float(item["conf"]))
+                        conf_val = float(item["conf"])
+                        if math.isfinite(conf_val):
+                            word_confs.append(max(0.0, min(1.0, conf_val)))
                     except (TypeError, ValueError):
                         pass
 

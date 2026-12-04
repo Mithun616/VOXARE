@@ -70,20 +70,22 @@ class SpeechTranscriptionService:
                 engine=engine,
                 duration_ms=elapsed_ms,
                 audio_duration_seconds=audio_duration,
+                error_code="model_missing",
                 message=str(exc),
             )
-        except SpeechEngineUnavailableError:
-            logger.warning("Speech engine '%s' unavailable during transcription", engine)
+        except SpeechEngineUnavailableError as exc:
+            logger.warning("Speech engine '%s' unavailable during transcription: %s", engine, exc)
             elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
             return TranscriptionResponse(
-                status=TranscriptionStatus.TRANSCRIPTION_FAILED,
+                status=TranscriptionStatus.ENGINE_UNAVAILABLE,
                 text="",
                 engine=engine,
                 duration_ms=elapsed_ms,
                 audio_duration_seconds=audio_duration,
-                message="Local speech recognition engine is unavailable.",
+                error_code="engine_unavailable",
+                message=str(exc) or "Local speech recognition engine is unavailable.",
             )
-        except Exception:
+        except Exception as exc:
             logger.exception("Unexpected failure during offline transcription on '%s'", engine)
             elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
             return TranscriptionResponse(
@@ -92,7 +94,8 @@ class SpeechTranscriptionService:
                 engine=engine,
                 duration_ms=elapsed_ms,
                 audio_duration_seconds=audio_duration,
-                message="Offline transcription failed while processing the audio.",
+                error_code=f"{type(exc).__name__}",
+                message=f"Offline transcription failed ({type(exc).__name__}).",
             )
 
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)

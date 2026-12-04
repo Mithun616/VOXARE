@@ -4,6 +4,7 @@ import io
 import math
 import struct
 import wave
+from pathlib import Path
 
 import numpy as np
 from fastapi.testclient import TestClient
@@ -11,7 +12,12 @@ from fastapi.testclient import TestClient
 import backend.main as main_mod
 from backend.models.speech import SpeechEngineStatus, SpeechHealthResponse, TranscriptionStatus
 from backend.speech.base import SpeechModelNotFoundError, SpeechRecognizer, preprocess_pcm16_for_asr
-from backend.speech.faster_whisper_recognizer import FasterWhisperRecognizer
+from backend.speech.benchmark import SpeechBenchmarkService
+from backend.speech.faster_whisper_recognizer import (
+    FasterWhisperRecognizer,
+    _looks_like_ct2_whisper_dir,
+    probe_cuda_runtime,
+)
 from backend.speech.service import SpeechTranscriptionService
 
 
@@ -181,3 +187,89 @@ def test_transcribe_endpoint_engine_selection_and_auto_fallback(monkeypatch) -> 
         assert res_fb.json()["engine"] == "vosk"
     finally:
         main_mod.get_speech_service.cache_clear()
+
+
+def test_benchmark_missing_ground_truth_and_engine_error_distinction(tmp_path: Path) -> None:
+    """Blank ground truth must yield wer=None and clear note; engine failure vs unavailability differs."""
+    vosk_ok = _StubEngine("vosk", text="they play will katie")
+    whisper_fail = _StubEngine("faster-whisper", error=RuntimeError("CUDA runtime cublas failed"))
+
+    bench = SpeechBenchmarkService(
+        vosk_recognizer=vosk_ok,
+        whisper_recognizer=whisper_fail,
+        dataset_dir=tmp_path,
+    )
+    resp = bench.benchmark_audio(_sine_wav_bytes(), expected_transcript="", save_sample=False)
+
+    assert resp.audio_diagnostics is not None
+    assert "rms_dbfs" in resp.audio_diagnostics
+    assert resp.results[0].raw_transcript == "they play will katie"
+    assert resp.results[0].wer is None
+    assert resp.results[1].status == TranscriptionStatus.TRANSCRIPTION_FAILED
+    assert resp.results[1].error_code == "RuntimeError"
+    assert "faster-whisper" in resp.summary_note
+    assert "transcription_failed" in resp.summary_note
+
+    # Both succeed without ground truth -> explicit Ground truth missing note & wer=None
+    whisper_ok = _StubEngine("faster-whisper", text="Play Valkyrie.")
+    bench_ok = SpeechBenchmarkService(
+        vosk_recognizer=vosk_ok,
+        whisper_recognizer=whisper_ok,
+        dataset_dir=tmp_path,
+    )
+    resp_ok = bench_ok.benchmark_audio(_sine_wav_bytes(), expected_transcript="   ")
+    assert resp_ok.results[0].wer is None
+    assert resp_ok.results[1].wer is None
+    assert "Ground truth missing" in resp_ok.summary_note
+
+
+def test_cuda_probe_and_no_repeated_broken_cuda_retries(tmp_path: Path, monkeypatch) -> None:
+    """Once runtime CUDA transcription fails, subsequent calls stay on cached CPU int8 without retrying CUDA."""
+    usable, _, _, reason = probe_cuda_runtime()
+    assert isinstance(usable, bool)
+    assert isinstance(reason, str)
+
+    model_dir = tmp_path / "base.en"
+    model_dir.mkdir()
+    (model_dir / "model.bin").write_bytes(b"stub")
+    (model_dir / "config.json").write_text("{}", encoding="utf-8")
+    assert _looks_like_ct2_whisper_dir(model_dir) is True
+
+    init_calls: list[tuple[str, str]] = []
+
+    class _FakeSeg:
+        text = "Deploy Valkyrie"
+        avg_logprob = float("nan")  # Verify NaN confidence is discarded cleanly -> None
+
+    class _FakeModel:
+        def __init__(self, target, device: str, compute_type: str, **kwargs) -> None:
+            init_calls.append((device, compute_type))
+            self.device = device
+
+        def transcribe(self, audio, **kwargs):
+            if self.device == "cuda":
+                raise RuntimeError("Library cublas64_12.dll is not found")
+            return [_FakeSeg()], None
+
+    import sys
+    import types
+
+    fake_mod = types.ModuleType("faster_whisper")
+    fake_mod.WhisperModel = _FakeModel  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "faster_whisper", fake_mod)
+    monkeypatch.setattr(
+        "backend.speech.faster_whisper_recognizer.detect_cuda_support",
+        lambda: (True, 1),
+    )
+
+    rec = FasterWhisperRecognizer(model_size="base.en", model_dir=tmp_path, device="auto")
+    pcm = b"\x00\x00" * 1600
+    text1 = rec.transcribe_pcm16(pcm, sample_rate=16000)
+    text2 = rec.transcribe_pcm16(pcm, sample_rate=16000)
+
+    assert text1 == "Deploy Valkyrie"
+    assert text2 == "Deploy Valkyrie"
+    assert init_calls == [("cuda", "float16"), ("cpu", "int8")]
+    assert rec.active_device == "cpu"
+    assert rec.active_compute_type == "int8"
+    assert rec.last_confidence is None
