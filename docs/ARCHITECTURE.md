@@ -1,105 +1,59 @@
 # VOXARE Architecture
 
-This document defines the modular architecture for **VOXARE** (PS-AI-01: Voice-to-Action Clash Royale Controller). Each module is isolated behind clear responsibilities so Team Zyclops can develop, test, and demonstrate every stage independently without interacting with a live game client.
+This document defines the modular architecture for **VOXARE** (`PS-AI-01`: Voice-to-Action Clash Royale Controller). Each module is isolated behind clear responsibilities so Team Zyclops can develop, test, and verify each stage independently.
 
 ---
 
-## 1. High-Level Data Flow (Planned)
+## 1. Current Data Flow
 
 ```text
-Microphone Audio
+Browser Microphone (Web Audio API → 16 kHz mono 16-bit PCM WAV)
    │
    ▼
-[backend/speech]      ──► Recognized Text + Speech Confidence
+[backend/speech]      ──► Vosk / faster-whisper raw transcript + latency + WER benchmark
    │
    ▼
-[backend/commands]    ──► Structured Action Sequence (cards, regions, order)
+[backend/commands]    ──► Deterministic intent parsing + conservative correction + confirmation gate
    │
-   │                  ┌── User-Provided Screenshot (assets/screenshots/)
+   │                  ┌── Supplied Screenshots (assets/screenshots/)
    ▼                  ▼
-[backend/engine] ◄── [backend/vision] (detected cards, elixir, arena bounds, confidence)
+[backend/engine] ◄── [backend/vision] (screenshot loader, Stage 1 refs, Stage 2 HUD/river/arena bounds)
+(Planned)
    │
    ▼
-Valid / Invalid Recommendation + Explanation
+[backend/simulation]  ──► Visual Action Preview (Planned — no live automation)
    │
    ▼
-[backend/simulation]  ──► Visual Action Preview (non-interactive simulation only)
+[backend/main.py]     ──► FastAPI REST API + CORS + bounded upload guards
    │
    ▼
-[backend/main.py]     ──► FastAPI REST API (WebSockets optional later)
-   │
-   ▼
-[dashboard/]          ──► React + Vite + TypeScript + Tailwind UI
+[dashboard/]          ──► React + Vite + TypeScript Companion UI (360–420px)
 ```
 
 ---
 
 ## 2. Safety & Design Boundaries
 
-1. **Zero live-game interaction:** No module may use ADB, PyAutoGUI, OS input injection, or game memory/network interception.
-2. **Honest uncertainty:** The vision and speech modules must report confidence scores and support manual fallback/override rather than fabricating detections.
-3. **Single-responsibility modules:** Each package under `backend/` handles one concern and communicates via typed Pydantic models defined in `backend/models/`.
-4. **Local-first execution:** Speech recognition (Vosk) and computer vision (OpenCV) run locally without requiring external cloud APIs during demos.
+1. **No unauthorized automation:** VOXARE does not use ADB, PyAutoGUI, memory hooks, or client modifications.
+2. **Honest uncertainty:** Speech and vision modules report confidence, model availability, and provenance (`automatic`, `hybrid`, `manual_reference`) rather than fabricating detections.
+3. **Never overwrite user speech silently:** `CommandParseResponse` preserves `original_transcript` and requires explicit user confirmation when a conservative correction is proposed or details are ambiguous.
+4. **Local-first execution:** Offline speech recognition (Vosk / faster-whisper) and OpenCV image analysis run locally without cloud LLM/STT API keys.
 
 ---
 
-## 3. Module Responsibilities
+## 3. Module Status & Responsibilities
 
-### `backend/main.py` (Implemented in Milestone 1)
-- Creates and configures the FastAPI application.
-- Exposes `GET /health` to verify backend availability and service metadata.
-- Future milestones will mount REST endpoints (and optional WebSockets) that coordinate the pipeline and report per-stage processing latency.
-
-### `backend/config.py` (Implemented in Milestone 1)
-- Centralizes filesystem paths (`PROJECT_ROOT`, `assets/screenshots/`, `models/vosk/`) and server settings (`host`, `port`, `environment`) using environment-variable overrides with safe local defaults.
-
-### `backend/models/` (Planned: Milestones 2–6)
-- Holds shared **Pydantic** data models representing:
-  - Detected cards, slot indices, elixir estimate, and detection confidence.
-  - Parsed voice command steps (card name, target battlefield region, sequence index).
-  - Decision validation results (valid/invalid flag, reasons, remaining elixir projection).
-  - Simulation coordinates and response payloads.
-
-### `backend/vision/` (Planned: Milestone 2)
-- Loads and preprocesses screenshots from `assets/screenshots/`.
-- Identifies arena/battlefield boundaries and defines normalized coordinate mappings for regions (`left lane`, `right lane`, `middle`, `left bridge`, `right bridge`).
-- Detects the four active hand cards, their slot coordinates, and elixir level using OpenCV (template matching, color/region analysis, and OCR only when needed).
-- Reports per-detection confidence scores and flags uncertain detections for manual correction.
-
-### `backend/speech/` (Planned: Milestone 3)
-- Captures microphone audio locally with graceful error handling if no microphone is present.
-- Runs offline speech-to-text using **Vosk** behind a clean adapter interface so alternative engines (e.g., Whisper) can be evaluated later without changing callers.
-- Supports fallback text input when audio is unclear or unavailable.
-
-### `backend/commands/` (Planned: Milestone 4)
-- Converts natural-language transcripts (e.g., `"Drop Valkyrie in the middle"` or multi-step commands) into structured JSON action sequences.
-- Normalizes Clash Royale card aliases and battlefield region phrases.
-
-### `backend/engine/` (Planned: Milestone 5)
-- Applies deterministic strategic validation rules:
-  - Is the requested card currently in the four-card hand?
-  - Is enough elixir available (when card cost and elixir level are reliably known)?
-  - Is the target battlefield region valid?
-  - For sequential commands, is each subsequent action still valid after earlier actions consume cards/elixir?
-- Produces human-readable explanations for why an action is valid or invalid.
-
-### `backend/simulation/` (Planned: Milestone 6)
-- Produces a proposed action object and visual simulation (e.g., annotated target region and card placement preview on the screenshot/arena canvas).
-- Strictly read-only with respect to any external game process.
-
-### `dashboard/` (Planned: Milestone 7)
-- React + Vite + TypeScript + Tailwind CSS frontend displaying:
-  - Supplied screenshot and battlefield region overlay.
-  - Detected cards, elixir estimate, and confidence indicators.
-  - Recognized speech transcript and parsed commands.
-  - Strategic decision, explanation, and end-to-end processing latency.
-
-### `tests/` (Started in Milestone 1)
-- Automated `pytest` suite covering API endpoints, schema validation, vision heuristics, command parsing, and deterministic decision rules.
-
----
-
-## 4. Communication Layer
-
-- **Initial (Milestones 1–6):** FastAPI REST JSON endpoints (starting with `GET /health`).
-- **Later (Milestone 7+):** WebSockets can be added alongside REST endpoints for real-time voice transcript and dashboard state streaming.
+- **`backend/main.py` (Implemented):** Exposes `GET /health`, `GET /api/speech/status`, `GET /api/speech/engines`, `POST /api/speech/transcribe`, `POST /api/speech/benchmark`, and `POST /api/commands/parse` with bounded `10 MB` upload checks, shared recognizer singletons, and localhost CORS middleware.
+- **`backend/config.py` (Implemented):** Centralizes paths (`assets/screenshots/`, `assets/audio/benchmark/`, `models/vosk/`, `models/faster-whisper/`) and environment overrides.
+- **`backend/models/` (Implemented for Vision, Battlefield, Speech, Commands):** Shared Pydantic v2 schemas (`vision.py`, `battlefield.py`, `speech.py`, `commands.py`).
+- **`backend/speech/` (Implemented):**
+  - `base.py`: `SpeechRecognizer` interface and `decode_and_validate_wav` (PCM validation, stereo-to-mono, resampling to 16 kHz).
+  - `vosk_recognizer.py`: Lazy-loaded offline Vosk recognizer (`vosk-model-small-en-us-0.15`).
+  - `faster_whisper_recognizer.py`: Lazy-loaded `faster-whisper` (`base.en`) with CUDA `float16` and automatic CPU `int8` fallback.
+  - `benchmark.py`: Sequential Vosk vs. faster-whisper runner with WER, exact-match, card/location match, and optional local dataset saving.
+  - `service.py`: Coordinates validation, timing, and safe error handling.
+- **`backend/commands/` (Implemented):** `intent_parser.py` provides deterministic multi-action parsing (`deploy`, `save_elixir`), card/location extraction, and conservative phonetic confusion handling.
+- **`backend/vision/` (Implemented for Stages 1–2):** `screenshot_loader.py`, `battlefield_preview.py` (manual Stage 1 references), and `battlefield_analyzer.py` (automatic HUD/river/arena bounds + hybrid bridge/lane mapping). Card and elixir CV detection remain planned.
+- **`backend/engine/` & `backend/simulation/` (Planned):** Placeholders for full rule validation and visual simulation.
+- **`dashboard/` (Implemented Companion UI):** React 19 + Vite 6 + TypeScript dark companion UI (`360–420px`) with real microphone recording, Transcribe/Benchmark modes, command confirmation display, and sample game context.
+- **`tests/` (Implemented):** Automated `pytest` suite covering health, vision loading/analysis, WAV validation, speech endpoints, benchmark scoring, command parsing, and security/upload limits.

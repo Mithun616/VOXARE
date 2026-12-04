@@ -1,5 +1,6 @@
 """Speech transcription service coordinating validation, timing, and error handling."""
 
+import logging
 import time
 
 from backend.models.speech import (
@@ -15,6 +16,9 @@ from backend.speech.base import (
     SpeechRecognizer,
     decode_and_validate_wav,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 class SpeechTranscriptionService:
@@ -68,6 +72,7 @@ class SpeechTranscriptionService:
                 message=str(exc),
             )
         except SpeechEngineUnavailableError:
+            logger.warning("Speech engine '%s' unavailable during transcription", engine)
             elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
             return TranscriptionResponse(
                 status=TranscriptionStatus.TRANSCRIPTION_FAILED,
@@ -78,6 +83,7 @@ class SpeechTranscriptionService:
                 message="Local speech recognition engine is unavailable.",
             )
         except Exception:
+            logger.exception("Unexpected failure during offline transcription on '%s'", engine)
             elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
             return TranscriptionResponse(
                 status=TranscriptionStatus.TRANSCRIPTION_FAILED,

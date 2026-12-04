@@ -169,11 +169,11 @@ def apply_safe_transcript_corrections(
 
 def _split_clauses(text: str) -> List[str]:
     """Split multi-step voice utterances into individual action clauses."""
-    # Split on explicit sequence markers first.
+    # Split on explicit sequence markers first (preserve dots inside acronyms like P.E.K.K.A).
     verb_pattern = "|".join(DEPLOYMENT_VERBS + ("save", "hold", "wait"))
-    # Replace ", and then ", " and then ", " then ", ";", "," with a delimiter.
+    # Replace ", and then ", " and then ", " then ", ";", ",", or sentence-ending "." with a delimiter.
     prepared = re.sub(r"\b(?:and\s+)?then\b", "|", text, flags=re.IGNORECASE)
-    prepared = re.sub(r"[;,.]+", "|", prepared)
+    prepared = re.sub(r"[;,]+|\.(?=\s|$)", "|", prepared)
     # Split on "and <verb>" only when followed by another action verb.
     prepared = re.sub(
         rf"\band\s+(?=(?:{verb_pattern})\b)",

@@ -22,13 +22,15 @@ export function CommandValidationPanel({
         : "is-invalid";
 
   return (
-    <section className="vx-panel">
+    <section className="vx-panel" aria-labelledby="vx-validation-heading">
       <div className="vx-panel-header">
         <div className="vx-panel-heading">
-          <h2 className="vx-panel-title">Command &amp; Intent</h2>
+          <h2 id="vx-validation-heading" className="vx-panel-title">Command &amp; Intent</h2>
           <span className="vx-tag vx-tag-purple">Deterministic Parser</span>
         </div>
-        <span className={`vx-validation-badge ${badgeClass}`}>{evaluation.statusLabel}</span>
+        <span className={`vx-validation-badge ${badgeClass}`} role="status" aria-live="polite">
+          {evaluation.statusLabel}
+        </span>
       </div>
 
       <div className="vx-validation-rows">

@@ -4,33 +4,46 @@
 **Event:** VIT Chennai Clash of Commits (24-Hour Hackathon)  
 **Problem Statement:** `PS-AI-01` — Voice-to-Action Clash Royale Controller  
 
-VOXARE is a modular, context-aware voice gaming assistant that understands spoken strategic commands, analyzes user-supplied Clash Royale screenshots, checks card availability and elixir levels, and produces validated strategic recommendations in a simulated environment.
-
-> [!IMPORTANT]
-> **Project Status (Milestone 1 — Foundation Only)**  
-> Currently, only the project structure, configuration, documentation, and a minimal FastAPI `/health` endpoint are implemented. Speech recognition, screenshot computer vision, NLP command parsing, decision validation, simulation, and the React dashboard are planned for Milestones 2–7 and are **not** implemented yet.
+VOXARE is a modular, local-first voice gaming assistant designed to capture spoken commands from a browser microphone, transcribe them offline, parse gaming intent with conservative error correction, analyze user-supplied Clash Royale screenshots, and display validated advisory recommendations in a compact companion dashboard.
 
 ---
 
-## Safety & Fair-Play Scope
+## Current Implementation Status
 
-Supercell's Terms of Service prohibit unauthorized bots and automated gameplay control. VOXARE strictly adheres to these rules:
+### Implemented and Tested (Verified via `pytest` + `npm run build`)
+- **FastAPI Backend ([backend/main.py](backend/main.py)):**
+  - `GET /health` — Service readiness and metadata.
+  - `GET /api/speech/status` — Offline Vosk readiness check.
+  - `GET /api/speech/engines` — Hardware summary (`CPU`, `CUDA`) and readiness for Vosk and faster-whisper.
+  - `POST /api/speech/transcribe` — Bounded (`<= 10 MB`) 16-bit PCM WAV validation, resampling to `16 kHz` mono, and offline transcription.
+  - `POST /api/speech/benchmark` — Sequential Vosk vs. faster-whisper comparison on identical WAV audio (`WER`, exact match, card/location match, latency, optional local dataset saving).
+  - `POST /api/commands/parse` — Deterministic gaming command parsing (`deploy`, `save_elixir`), multi-action splitting, and conservative transcript correction with confirmation gating.
+- **Browser Microphone & Companion Dashboard ([dashboard/](dashboard/)):**
+  - React + Vite + TypeScript dark gaming companion (`360–420px` side-by-side layout) with real Web Audio API microphone capture (`16 kHz` mono PCM WAV encoding), live `/health` status polling, Transcribe & Benchmark views, parsed command/correction confirmation UI, sample card/elixir context, and Stage 1 reference battlefield overlays.
+- **Screenshot Loading & Battlefield Region Analysis ([backend/vision/](backend/vision/)):**
+  - OpenCV/Pillow image loading, validation, aspect-ratio-preserving resizing, diagnostic preview generation, Stage 1 manual reference annotations, and Stage 2 automatic HUD/river/stone-pillar/fence region estimation with explicit separation of automatic vs. hybrid vs. manual-reference regions.
 
-- **No live game automation:** Does not tap, drag, click, or inject inputs into Clash Royale.
-- **No automation/bypass tools:** Does not use ADB, PyAutoGUI, memory hooks, or client modifications.
-- **Offline & simulation only:** Operates exclusively on user-provided screenshots, recorded gameplay frames, and a visual simulation environment.
-- **Advisory output only:** Outputs a proposed strategic action, validation explanation, and visual simulation—never live match execution.
+### Implemented, Pending Live Hardware/Model Verification
+- **Faster-Whisper Live Benchmark (`faster_whisper_recognizer.py`):** Implemented with lazy loading, `base.en` default, CUDA `float16` + automatic CPU `int8` fallback, and covered by mocked unit tests. Live on-device comparison against Vosk requires installing `faster-whisper` and caching `base.en` locally, then recording real microphone samples in the dashboard Benchmark tab.
+- **Live Browser Microphone End-to-End Check:** Microphone capture and WAV encoding are wired in `dashboard/src/utils/audioRecorder.ts`, while automated backend tests verify WAV decoding and endpoints with synthetic/mocked audio.
+
+### Planned Future Capabilities (Not Yet Implemented)
+- **Live Card & Elixir Recognition (`backend/vision/`):** Currently the dashboard displays labeled sample card/elixir data from `assets/screenshots/`; automated card-slot classification and elixir OCR are not implemented yet.
+- **Strategic Decision Engine (`backend/engine/`) & Visual Simulation (`backend/simulation/`):** Package placeholders exist; full multi-step revalidation against live detected state and visual arena simulation remain planned.
+- **Live Game Capture & Execution:** Live screen capture and permitted game-control integration are not implemented. VOXARE does not use ADB, PyAutoGUI, or automated tapping/clicking.
 
 ---
 
-## Planned Pipeline
+## Problem Statement (`PS-AI-01`) Alignment
 
-1. **Voice Capture & Offline Speech-to-Text (`backend/speech/`)** — Captures microphone audio and transcribes commands offline with Vosk (structured so Whisper can be evaluated later).
-2. **Command Understanding (`backend/commands/`)** — Extracts card names, battlefield locations (e.g., `left lane`, `right lane`, `middle`, `left bridge`, `right bridge`), and sequential actions into structured JSON.
-3. **Screenshot Analysis (`backend/vision/`)** — Uses OpenCV to inspect user-supplied screenshots, map battlefield coordinates, detect available cards and elixir when visible, and report confidence scores with manual fallback when uncertain.
-4. **Decision Engine (`backend/engine/`)** — Validates card availability, elixir cost, target regions, and multi-step action sequences using deterministic rules with clear explanations.
-5. **Visual Simulation (`backend/simulation/`)** — Generates a proposed action and visual overlay/simulation without interacting with the live game.
-6. **Dashboard (`dashboard/`)** — React + Vite + TypeScript + Tailwind CSS UI (planned for Milestone 7) showing the screenshot, detected state, transcript, recommendation, confidence, and latency.
+| Requirement | Current Status | Notes |
+| --- | --- | --- |
+| Voice capture & offline STT | **Implemented** | Browser Web Audio `16 kHz` mono WAV + offline Vosk (`faster-whisper` ready for live benchmark) |
+| Gaming command understanding | **Implemented & Tested** | Deterministic parser (`deploy`, `save_elixir`, multi-step, safe corrections, confirmation gating) |
+| Screenshot & battlefield analysis | **Partial (Stage 2)** | Image loading + automatic HUD/river/arena bounds; tower regions remain manual references |
+| Card & elixir identification | **Pending (Sample UI Only)** | Dashboard shows labeled sample data from `game_screen_01–03.png` |
+| Strategic validation & simulation | **Pending** | Advisory command/sample preview in UI; `backend/engine/` and `backend/simulation/` planned |
+| Companion dashboard UI | **Implemented & Built** | `360–420px` accessible React + Vite + TypeScript companion interface |
 
 ---
 
@@ -39,105 +52,72 @@ Supercell's Terms of Service prohibit unauthorized bots and automated gameplay c
 ```text
 VOXARE/
 ├── backend/
-│   ├── main.py          # FastAPI entry point (currently exposes GET /health)
-│   ├── config.py        # Central paths and settings
-│   ├── speech/          # Offline speech recognition (planned: Milestone 3)
-│   ├── vision/          # Screenshot analysis & coordinate mapping (planned: Milestone 2)
-│   ├── commands/        # Natural-language command parsing (planned: Milestone 4)
-│   ├── engine/          # Deterministic strategic rule validation (planned: Milestone 5)
-│   ├── simulation/      # Visual action simulation (planned: Milestone 6)
-│   └── models/          # Shared Pydantic schemas (planned across Milestones 2-6)
+│   ├── main.py              # FastAPI REST endpoints & CORS/upload guards
+│   ├── config.py            # Environment-aware paths and model/server settings
+│   ├── models/              # Pydantic schemas (vision, battlefield, speech, commands)
+│   ├── speech/              # Base WAV validator, Vosk, faster-whisper, sequential benchmark
+│   ├── commands/            # Deterministic intent parser & conservative transcript correction
+│   ├── vision/              # Screenshot loader, Stage 1 previews, Stage 2 battlefield analyzer
+│   ├── engine/              # Strategic decision engine (planned)
+│   └── simulation/          # Visual simulation module (planned)
 ├── assets/
-│   └── screenshots/     # User-supplied Clash Royale screenshots
-├── dashboard/           # React + Vite frontend (planned: Milestone 7)
-├── tests/               # Automated backend tests
-├── docs/                # Architecture and design documentation
-├── requirements.txt     # Initial Python dependencies
-├── .gitignore
-└── README.md
+│   ├── screenshots/         # User-supplied Clash Royale screenshots
+│   ├── previews/            # Diagnostic & annotated battlefield previews
+│   └── audio/benchmark/     # Local benchmark prompt guide (personal .wav files ignored in Git)
+├── dashboard/               # React + Vite + TypeScript companion UI (360-420px)
+├── tests/                   # Automated pytest test suite (41 tests)
+├── docs/ARCHITECTURE.md     # Module breakdown and safety boundaries
+├── requirements.txt
+└── .gitignore
 ```
 
 ---
 
-## Windows Setup (PowerShell)
+## Windows Setup & Run Instructions (PowerShell)
 
 ### 1. Create and activate a Python 3.11 virtual environment
-
-If multiple Python versions are installed on Windows, use the `py` launcher with `-3.11` to ensure Python 3.11 is used:
 
 ```powershell
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
-*(If PowerShell blocks script execution, run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` in that terminal first, then activate `.venv` again.)*
+*(If PowerShell blocks script execution, run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` first.)*
 
-### 2. Install dependencies
+### 2. Install Python dependencies
 
 ```powershell
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### 2b. Configure offline speech models (Vosk and faster-whisper)
+### 3. Configure offline speech models
 
-#### Option A: Vosk (Lightweight CPU engine)
-1. Download `vosk-model-small-en-us-0.15` (~40 MB) from `https://alphacephei.com/vosk/models`.
-2. Extract it under `models/vosk/` (e.g., `models/vosk/vosk-model-small-en-us-0.15/conf`, `am`, `graph`) or set `VOXARE_VOSK_MODEL_DIR`.
-3. Keep `models/` untracked (already excluded in `.gitignore`).
-
-#### Option B: faster-whisper (Default `base.en`, CPU + optional NVIDIA CUDA)
-- **Selected default (`base.en`, ~142 MB):** Balanced English accuracy and low memory footprint so laptops with 2 GB VRAM (e.g., GeForce MX550) or CPU-only setups can run offline without OOM. Configurable via `VOXARE_WHISPER_MODEL` (`tiny.en`, `base.en`, `small.en`).
-- **Pre-download locally into `models/faster-whisper/`** (recommended so startup never downloads unexpectedly):
+- **Vosk (Lightweight CPU engine):** Download `vosk-model-small-en-us-0.15` (~40 MB) from `https://alphacephei.com/vosk/models` and extract it under `models/vosk/` (or set `VOXARE_VOSK_MODEL_DIR`).
+- **faster-whisper (Optional comparison engine, default `base.en` ~142 MB):**
   ```powershell
   python -c "from faster_whisper import WhisperModel; WhisperModel('base.en', device='cpu', compute_type='int8', download_root='models/faster-whisper')"
   ```
-- **Or allow on-demand download** on first transcription by setting `$env:VOXARE_WHISPER_ALLOW_DOWNLOAD = "true"` before starting `uvicorn`.
-- **CPU & GPU requirements:** CUDA (`float16`) is used automatically when CTranslate2 detects a compatible NVIDIA GPU + CUDA runtime; otherwise VOXARE falls back automatically to CPU (`int8`). Sequential benchmarking avoids running both engines concurrently to protect limited VRAM.
+  Or set `$env:VOXARE_WHISPER_ALLOW_DOWNLOAD = "true"` to allow on-demand caching. Keep `models/` untracked (ignored in `.gitignore`).
 
-Verify both engines and detected hardware:
+### 4. Start the FastAPI backend (Port `8001`)
 
-```powershell
-Invoke-RestMethod -Uri http://127.0.0.1:8000/api/speech/engines
-```
-
-### 2c. Benchmarking Vosk vs faster-whisper on real recordings
-
-1. Open the dashboard and switch the **Voice & Speech** panel to **Benchmark (Vosk vs Whisper)**.
-2. Enter your confirmed ground-truth prompt in **Expected Ground-Truth Transcript** (see starter prompts in [assets/audio/benchmark/README.md](assets/audio/benchmark/README.md)).
-3. Optionally check **Save WAV + manifest locally** to archive `.wav` samples and confirmed transcripts in `assets/audio/benchmark/` (ignored by Git).
-4. Click **Start Mic**, speak naturally, and click **Stop & Bench** to run `POST /api/speech/benchmark` sequentially on identical 16 kHz mono WAV audio.
-
-**Interpreting metrics:**
-- **WER (Word Error Rate):** `(Substitutions + Deletions + Insertions) / Reference Words` after punctuation/case normalization (`0.0%` = exact word match).
-- **Exact Match / Card & Location Match:** Measures whether the raw transcript preserves exact phrasing, card names, and arena regions.
-- **Latency (ms) & Model Load (ms):** Processing time for the audio clip vs. one-time lazy model load cost.
-
-**Known speech recognition limitations:**
-- Accuracy varies significantly with microphone quality, room/fan background noise, speaker accent, speaking speed, and chosen model size.
-- Benchmarks from a single laptop should not be assumed universal across different hardware.
-
-### 3. Run the FastAPI backend
+The Vite dashboard proxies `/health` and `/api` to `http://127.0.0.1:8001` by default (configurable via `VITE_BACKEND_URL`):
 
 ```powershell
-uvicorn backend.main:app --reload
+uvicorn backend.main:app --reload --port 8001
 ```
 
-Verify the health endpoint in your browser or PowerShell:
+Verify backend & speech readiness:
 
 ```powershell
-Invoke-RestMethod -Uri http://127.0.0.1:8000/health
+Invoke-RestMethod -Uri http://127.0.0.1:8001/health
+Invoke-RestMethod -Uri http://127.0.0.1:8001/api/speech/engines
 ```
 
-### 4. Run tests
+### 5. Run the React + Vite companion dashboard
 
-```powershell
-python -m pytest
-```
-
-### 5. Run the frontend companion dashboard
-
-In a second PowerShell terminal (keep the FastAPI backend running for `GET /health` checks):
+In a second PowerShell terminal:
 
 ```powershell
 cd dashboard
@@ -145,16 +125,27 @@ npm install
 npm run dev
 ```
 
-To open the `360–420px` companion UI in a separate side-by-side browser window (standard browser app window, not a native always-on-top overlay):
+Open in a compact `400×880` side-by-side browser window (standard browser app window, not a native OS overlay):
 
 ```powershell
 Start-Process "msedge.exe" "--app=http://localhost:5173 --window-size=400,880"
 ```
 
-*(Or replace `msedge.exe` with `chrome.exe`.)*
+### 6. Run automated tests and frontend build
+
+```powershell
+# Backend tests (from VOXARE root)
+.\.venv\Scripts\python.exe -m pytest -q
+
+# Frontend TypeScript check + production build
+cd dashboard
+npm run build
+```
 
 ---
 
 ## Documentation
 
-- [Architecture Guide](docs/ARCHITECTURE.md) — Detailed breakdown of modules, data flow, and milestone boundaries.
+- [Architecture Guide](docs/ARCHITECTURE.md) — Module responsibilities, pipeline flow, and safety rules.
+- [Benchmark Dataset Guide](assets/audio/benchmark/README.md) — Starter voice prompts and manifest workflow.
+- [Dashboard Guide](dashboard/README.md) — Frontend setup and companion window instructions.

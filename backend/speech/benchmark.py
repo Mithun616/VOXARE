@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 import json
+import logging
 import os
 from pathlib import Path
 import platform
@@ -35,6 +36,9 @@ from backend.speech.faster_whisper_recognizer import (
     detect_cuda_support,
 )
 from backend.speech.vosk_recognizer import VoskSpeechRecognizer
+
+
+logger = logging.getLogger(__name__)
 
 
 def normalize_for_scoring(text: str) -> str:
@@ -218,6 +222,7 @@ class SpeechBenchmarkService:
                 error_message=str(exc),
             )
         except Exception:
+            logger.exception("Benchmark failed for speech engine '%s'", recognizer.engine_name)
             elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
             return EngineBenchmarkResult(
                 engine=recognizer.engine_name,

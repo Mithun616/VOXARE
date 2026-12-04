@@ -74,6 +74,8 @@ export function BattlefieldPanel({
         <button
           type="button"
           className="vx-mini-btn"
+          aria-expanded={expanded}
+          aria-controls="vx-ref-controls"
           onClick={() => setExpanded((prev) => !prev)}
         >
           {expanded ? "Collapse" : "Inspect Refs"}
@@ -81,7 +83,7 @@ export function BattlefieldPanel({
       )}
 
       {showExpanded && (
-        <div className="vx-expanded-controls">
+        <div id="vx-ref-controls" className="vx-expanded-controls">
           <div className="vx-overlay-toggles">
             <label className="vx-toggle">
               <input

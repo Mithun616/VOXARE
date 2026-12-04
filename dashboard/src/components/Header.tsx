@@ -65,6 +65,8 @@ export function Header({
         <div className="vx-header-actions">
           <div
             className={`vx-health-pill status-${backendStatus}`}
+            role="status"
+            aria-live="polite"
             title={`Backend status via GET /health: ${statusLabel}`}
           >
             <span className="vx-status-dot" />

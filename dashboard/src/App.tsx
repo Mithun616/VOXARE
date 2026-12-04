@@ -302,6 +302,9 @@ export function App() {
 
   return (
     <div className="vx-companion-frame">
+      <a href="#vx-main" className="vx-skip-link">
+        Skip to main controls
+      </a>
       <div className="vx-companion-shell">
         <Header
           backendStatus={backendStatus}
@@ -310,7 +313,7 @@ export function App() {
           onRefreshHealth={() => void checkBackendHealth(true)}
         />
 
-        <main className="vx-companion-stack">
+        <main id="vx-main" className="vx-companion-stack">
           <VoiceCommandPanel
             mode={voiceMode}
             captureState={captureState}

@@ -1,8 +1,10 @@
 """FastAPI entry point for the VOXARE backend."""
 
 from functools import lru_cache
+import logging
 
 from fastapi import Depends, FastAPI, File, Form, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -24,6 +26,10 @@ from backend.speech import (
     SpeechTranscriptionService,
     VoskSpeechRecognizer,
 )
+from backend.speech.base import MAX_AUDIO_BYTES
+
+
+logger = logging.getLogger(__name__)
 
 
 class HealthResponse(BaseModel):
@@ -41,20 +47,50 @@ app = FastAPI(
     version=settings.app_version,
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=list(settings.cors_origins),
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+)
+
+
+@lru_cache(maxsize=1)
+def get_vosk_recognizer() -> VoskSpeechRecognizer:
+    """Share a single lazy-loaded Vosk recognizer across endpoints."""
+    return VoskSpeechRecognizer()
+
+
+@lru_cache(maxsize=1)
+def get_faster_whisper_recognizer() -> FasterWhisperRecognizer:
+    """Share a single lazy-loaded faster-whisper recognizer across endpoints."""
+    return FasterWhisperRecognizer()
+
 
 @lru_cache(maxsize=1)
 def get_speech_service() -> SpeechTranscriptionService:
-    """Provide a cached SpeechTranscriptionService backed by local Vosk."""
-    return SpeechTranscriptionService(recognizer=VoskSpeechRecognizer())
+    """Provide a cached SpeechTranscriptionService backed by the shared Vosk recognizer."""
+    return SpeechTranscriptionService(recognizer=get_vosk_recognizer())
 
 
 @lru_cache(maxsize=1)
 def get_benchmark_service() -> SpeechBenchmarkService:
-    """Provide a cached SpeechBenchmarkService for Vosk vs faster-whisper."""
+    """Provide a cached SpeechBenchmarkService reusing shared recognizer instances."""
     return SpeechBenchmarkService(
-        vosk_recognizer=VoskSpeechRecognizer(),
-        whisper_recognizer=FasterWhisperRecognizer(),
+        vosk_recognizer=get_vosk_recognizer(),
+        whisper_recognizer=get_faster_whisper_recognizer(),
     )
+
+
+async def _read_bounded_upload(file: UploadFile) -> bytes:
+    """Read an uploaded audio file with a strict byte limit before decoding."""
+    data = await file.read(MAX_AUDIO_BYTES + 1)
+    if len(data) > MAX_AUDIO_BYTES:
+        raise InvalidAudioError(
+            f"Audio file exceeds the {MAX_AUDIO_BYTES // (1024 * 1024)} MB upload limit."
+        )
+    return data
 
 
 @app.get("/health", response_model=HealthResponse, tags=["system"])
@@ -82,7 +118,21 @@ async def transcribe_speech(
     speech_service: SpeechTranscriptionService = Depends(get_speech_service),
 ):
     """Transcribe an uploaded PCM WAV voice recording using the offline speech engine."""
-    audio_bytes = await file.read()
+    try:
+        audio_bytes = await _read_bounded_upload(file)
+    except InvalidAudioError as exc:
+        return JSONResponse(
+            status_code=413,
+            content=TranscriptionResponse(
+                status=TranscriptionStatus.INVALID_AUDIO,
+                text="",
+                engine=speech_service.get_status().engine,
+                duration_ms=0.0,
+                audio_duration_seconds=0.0,
+                message=str(exc),
+            ).model_dump(),
+        )
+
     result = speech_service.transcribe_audio(audio_bytes)
 
     status_code_map = {
@@ -110,12 +160,16 @@ def list_speech_engines(
 @app.post("/api/speech/benchmark", response_model=BenchmarkResponse, tags=["speech"])
 async def benchmark_speech_engines(
     file: UploadFile = File(...),
-    expected_transcript: str = Form(default=""),
+    expected_transcript: str = Form(default="", max_length=500),
     save_sample: bool = Form(default=False),
     benchmark_service: SpeechBenchmarkService = Depends(get_benchmark_service),
 ):
     """Run identical WAV audio sequentially through Vosk and faster-whisper."""
-    audio_bytes = await file.read()
+    try:
+        audio_bytes = await _read_bounded_upload(file)
+    except InvalidAudioError as exc:
+        return JSONResponse(status_code=413, content={"detail": str(exc)})
+
     try:
         return benchmark_service.benchmark_audio(
             audio_bytes=audio_bytes,
@@ -123,9 +177,12 @@ async def benchmark_speech_engines(
             save_sample=save_sample,
         )
     except (EmptyAudioError, InvalidAudioError) as exc:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+    except Exception:
+        logger.exception("Unexpected error during speech benchmark")
         return JSONResponse(
-            status_code=400,
-            content={"detail": str(exc)},
+            status_code=500,
+            content={"detail": "Offline speech benchmark failed while processing audio."},
         )
 
 

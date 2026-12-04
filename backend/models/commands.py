@@ -66,7 +66,11 @@ class TranscriptCorrection(BaseModel):
 class CommandParseRequest(BaseModel):
     """Request payload for POST /api/commands/parse."""
 
-    transcript: str = Field(default="", description="Recognized speech text to interpret.")
+    transcript: str = Field(
+        default="",
+        max_length=500,
+        description="Recognized speech text to interpret (max 500 characters).",
+    )
 
 
 class CommandParseResponse(BaseModel):

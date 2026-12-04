@@ -21,7 +21,9 @@ export function CardPanel({ scenario, activeCardName }: CardPanelProps) {
         <div
           className="vx-elixir-pips"
           role="progressbar"
+          aria-label="Sample elixir level"
           aria-valuenow={elixirPercent}
+          aria-valuetext={`${scenario.elixir} of ${scenario.maxElixir} sample elixir`}
           aria-valuemin={0}
           aria-valuemax={100}
         >

@@ -65,13 +65,15 @@ export function VoiceCommandPanel({
   };
 
   return (
-    <section className="vx-panel">
+    <section className="vx-panel" aria-labelledby="vx-voice-heading">
       <div className="vx-panel-header">
         <div className="vx-panel-heading">
-          <h2 className="vx-panel-title">Voice &amp; Speech</h2>
+          <h2 id="vx-voice-heading" className="vx-panel-title">Voice &amp; Speech</h2>
           <span className="vx-tag vx-tag-cyan">Offline STT</span>
         </div>
-        <span className={`vx-state-chip state-${captureState}`}>{stateLabel}</span>
+        <span className={`vx-state-chip state-${captureState}`} role="status" aria-live="polite">
+          {stateLabel}
+        </span>
       </div>
 
       <div className="vx-mode-tabs" role="tablist" aria-label="Voice mode">
@@ -185,7 +187,7 @@ export function VoiceCommandPanel({
           </span>
         </button>
 
-        <div className="vx-transcript-box">
+        <div className="vx-transcript-box" aria-live="polite">
           <span className="vx-field-label">
             {mode === "benchmark" ? "Vosk / Primary Raw Output" : "Original Recognized Transcript"}
           </span>

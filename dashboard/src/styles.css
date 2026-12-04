@@ -7,7 +7,7 @@
   --border-cyan: rgba(34, 211, 238, 0.34);
   --border-purple: rgba(168, 85, 247, 0.34);
   --text-primary: #f1f5f9;
-  --text-secondary: #94a3b8;
+  --text-secondary: #a8b8cc;
   --accent-cyan: #22d3ee;
   --accent-purple: #a855f7;
   --accent-green: #34d399;
@@ -19,6 +19,32 @@
 
 * {
   box-sizing: border-box;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+
+.vx-skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 6px;
+  background: var(--accent-cyan);
+  color: #06080f;
+  font-weight: 700;
+  font-size: 0.78rem;
+  padding: 6px 10px;
+  border-radius: 6px;
+  z-index: 100;
+  text-decoration: none;
+}
+
+.vx-skip-link:focus {
+  left: 10px;
 }
 
 body {

@@ -24,6 +24,14 @@ class Settings:
     # API server defaults
     host: str = os.getenv("VOXARE_HOST", "127.0.0.1")
     port: int = int(os.getenv("VOXARE_PORT", "8000"))
+    cors_origins: tuple[str, ...] = tuple(
+        origin.strip()
+        for origin in os.getenv(
+            "VOXARE_CORS_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173",
+        ).split(",")
+        if origin.strip()
+    )
 
     # Project paths
     project_root: Path = PROJECT_ROOT
