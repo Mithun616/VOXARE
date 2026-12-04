@@ -1590,9 +1590,46 @@ body {
 
 @media (max-width: 960px) {
   .vx-vision-control-row,
-  .vx-vision-grid {
+  .vx-vision-grid,
+  .vx-fusion-metrics-grid {
     grid-template-columns: 1fr;
   }
+}
+
+.vx-fusion-command-bar {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.vx-fusion-input-grow {
+  flex: 1 1 340px;
+}
+
+.vx-fusion-action-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vx-fusion-result-card {
+  background: var(--bg-elevated);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vx-fusion-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .vx-state-chip {

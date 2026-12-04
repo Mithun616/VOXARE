@@ -18,12 +18,15 @@ from starlette.concurrency import run_in_threadpool
 
 from backend.commands import parse_gaming_command
 from backend.config import settings
+from backend.fusion import fuse_voice_and_vision_context
 from backend.models.commands import CommandParseRequest, CommandParseResponse
 from backend.models.engine import (
+    ExecutionMode,
     ExecutionOutcome,
     MockArenaState,
     PipelineExecuteRequest,
 )
+from backend.models.fusion import FusionAnalysisResponse
 from backend.models.speech import (
     BenchmarkResponse,
     SpeechEnginesResponse,
@@ -588,3 +591,101 @@ async def detect_cards_in_screenshot(
                 "detail": "YOLO11s vision inference encountered an unexpected internal error.",
             },
         )
+
+
+@app.post("/api/fusion/analyze", response_model=FusionAnalysisResponse, tags=["fusion"])
+async def analyze_voice_and_vision_context(
+    request: Request,
+    file: UploadFile = File(...),
+    transcript: str = Form(default="", max_length=500),
+    is_final: bool = Form(default=True),
+    asr_confidence: Optional[float] = Form(default=None, ge=0.0, le=1.0),
+    execution_mode: ExecutionMode = Form(default=ExecutionMode.ADVISORY_ONLY),
+    conf_threshold: float = Form(default=settings.yolo_default_conf_threshold, ge=0.05, le=0.99),
+    iou_threshold: float = Form(default=settings.yolo_default_iou_threshold, ge=0.05, le=0.95),
+    detector: YoloCardDetector = Depends(get_yolo_detector),
+    router: SafeExecutionRouter = Depends(get_execution_router),
+):
+    """Fuse a finalized voice transcript with YOLO11s detections (strictly read-only)."""
+    limited = _check_rate_limit(request)
+    if limited is not None:
+        return limited
+
+    try:
+        image_bytes = await _read_bounded_upload(file)
+    except InvalidAudioError as exc:
+        return JSONResponse(status_code=413, content={"detail": str(exc)})
+
+    if not image_bytes:
+        return JSONResponse(status_code=400, content={"detail": "Uploaded image is empty."})
+
+    arr = np.frombuffer(image_bytes, dtype=np.uint8)
+    image = await run_in_threadpool(cv2.imdecode, arr, cv2.IMREAD_UNCHANGED)
+    if image is None or image.size == 0:
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "Could not decode uploaded image file."},
+        )
+
+    height, width = int(image.shape[0]), int(image.shape[1])
+
+    try:
+        vision_result = await asyncio.wait_for(
+            run_in_threadpool(detector.detect_bgr, image, conf_threshold, iou_threshold),
+            timeout=settings.speech_timeout_seconds,
+        )
+    except asyncio.TimeoutError:
+        return JSONResponse(
+            status_code=504,
+            content={"detail": "YOLO11s vision inference timed out during context fusion."},
+        )
+    except YoloModelUnavailableError as exc:
+        return JSONResponse(
+            status_code=503,
+            content=CardDetectionResponse(
+                success=False,
+                model="YOLO11s",
+                model_status="model_missing",
+                image_width=width,
+                image_height=height,
+                conf_threshold=conf_threshold,
+                iou_threshold=iou_threshold,
+                detections=[],
+                message=str(exc),
+            ).model_dump(),
+        )
+    except YoloModelInvalidError as exc:
+        return JSONResponse(
+            status_code=503,
+            content=CardDetectionResponse(
+                success=False,
+                model="YOLO11s",
+                model_status="invalid_model",
+                image_width=width,
+                image_height=height,
+                conf_threshold=conf_threshold,
+                iou_threshold=iou_threshold,
+                detections=[],
+                message=str(exc),
+            ).model_dump(),
+        )
+    except Exception:
+        logger.exception("Voice + vision context fusion failed unexpectedly")
+        return JSONResponse(
+            status_code=500,
+            content={
+                "error_code": "context_fusion_failed",
+                "detail": "Context fusion encountered an unexpected internal error.",
+            },
+        )
+
+    snapshot = router.arena.snapshot() if execution_mode == ExecutionMode.MOCK_ARENA else None
+    return fuse_voice_and_vision_context(
+        transcript=transcript,
+        vision_result=vision_result,
+        is_final_transcript=is_final,
+        asr_confidence=asr_confidence,
+        execution_mode=execution_mode,
+        arena_snapshot=snapshot,
+        confirm_proposed=False,
+    )

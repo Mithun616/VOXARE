@@ -1,15 +1,32 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   BackendStatus,
   CardDetectionResponse,
+  ExecutionMode,
+  ExecutionOutcome,
+  FusionAnalysisResponse,
   SampleScenario,
+  SpeechLocaleChoice,
+  SpeechRecognitionMode,
   YoloModelStatusResponse,
 } from "../types/dashboard";
+import { WebSpeechSession } from "../utils/webSpeechRecognizer";
 
 interface VisionPanelProps {
   backendStatus: BackendStatus;
   visionStatus: YoloModelStatusResponse | null;
   scenarios: SampleScenario[];
+  executionMode: ExecutionMode;
+  recognizedText: string;
+  asrConfidence: number | null;
+  webSpeechSupported: boolean;
+  speechLocale: SpeechLocaleChoice;
+  speechMode: SpeechRecognitionMode;
+  onExecuteMockCommand: (
+    transcript: string,
+    confidence: number | null,
+    confirmProposed: boolean
+  ) => Promise<ExecutionOutcome | null>;
   onLogEvent: (message: string) => void;
 }
 
@@ -17,6 +34,13 @@ export function VisionPanel({
   backendStatus,
   visionStatus,
   scenarios,
+  executionMode,
+  recognizedText,
+  asrConfidence,
+  webSpeechSupported,
+  speechLocale,
+  speechMode,
+  onExecuteMockCommand,
   onLogEvent,
 }: VisionPanelProps) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -27,39 +51,81 @@ export function VisionPanel({
   const [result, setResult] = useState<CardDetectionResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Phase 7: Voice + Vision Context Fusion state
+  const [fusionTranscript, setFusionTranscript] = useState<string>("");
+  const [fusionSpeechConf, setFusionSpeechConf] = useState<number | null>(null);
+  const [fusionListening, setFusionListening] = useState<boolean>(false);
+  const [fusionInterim, setFusionInterim] = useState<string>("");
+  const [fusionResult, setFusionResult] = useState<FusionAnalysisResponse | null>(null);
+  const [fusionConfirmed, setFusionConfirmed] = useState<boolean>(false);
+  const [fusionAnnouncement, setFusionAnnouncement] = useState<string | null>(null);
+  const [mockOutcomeNote, setMockOutcomeNote] = useState<string | null>(null);
+  const fusionSpeechRef = useRef<WebSpeechSession | null>(null);
+  const transcriptInputRef = useRef<HTMLInputElement | null>(null);
+
   useEffect(() => {
     return () => {
-      if (previewUrl && previewUrl.startsWith("blob:") && typeof URL.revokeObjectURL === "function") {
+      if (
+        previewUrl &&
+        previewUrl.startsWith("blob:") &&
+        typeof URL.revokeObjectURL === "function"
+      ) {
         URL.revokeObjectURL(previewUrl);
       }
     };
   }, [previewUrl]);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0] ?? null;
-    if (!file) return;
+  useEffect(() => {
+    return () => {
+      fusionSpeechRef.current?.abort();
+    };
+  }, []);
+
+  const cleanupOldBlobUrl = () => {
     if (previewUrl && previewUrl.startsWith("blob:") && typeof URL.revokeObjectURL === "function") {
       URL.revokeObjectURL(previewUrl);
     }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    if (!file) return;
+    cleanupOldBlobUrl();
     setSelectedFile(file);
     setSelectedSamplePath("");
-    const nextUrl =
-      typeof URL.createObjectURL === "function" ? URL.createObjectURL(file) : "";
+    const nextUrl = typeof URL.createObjectURL === "function" ? URL.createObjectURL(file) : "";
     setPreviewUrl(nextUrl);
     setResult(null);
+    setFusionResult(null);
+    setFusionConfirmed(false);
+    setMockOutcomeNote(null);
     setErrorMsg(null);
   };
 
   const handleSelectSample = (path: string) => {
     if (!path) return;
-    if (previewUrl && previewUrl.startsWith("blob:") && typeof URL.revokeObjectURL === "function") {
-      URL.revokeObjectURL(previewUrl);
-    }
+    cleanupOldBlobUrl();
     setSelectedFile(null);
     setSelectedSamplePath(path);
     setPreviewUrl(path);
     setResult(null);
+    setFusionResult(null);
+    setFusionConfirmed(false);
+    setMockOutcomeNote(null);
     setErrorMsg(null);
+  };
+
+  const resolveImageUpload = async (): Promise<{ blob: Blob; filename: string }> => {
+    if (selectedFile) {
+      return { blob: selectedFile, filename: selectedFile.name || "screenshot.png" };
+    }
+    const sampleRes = await fetch(selectedSamplePath);
+    if (!sampleRes.ok) {
+      throw new Error(`Could not load sample screenshot (HTTP ${sampleRes.status}).`);
+    }
+    const blob = await sampleRes.blob();
+    const filename = selectedSamplePath.split("/").pop() || "sample_screenshot.png";
+    return { blob, filename };
   };
 
   const handleDetect = async () => {
@@ -73,24 +139,10 @@ export function VisionPanel({
     setErrorMsg(null);
 
     try {
-      let uploadBlob: Blob;
-      let uploadName: string;
-
-      if (selectedFile) {
-        uploadBlob = selectedFile;
-        uploadName = selectedFile.name || "screenshot.png";
-      } else {
-        const sampleRes = await fetch(selectedSamplePath);
-        if (!sampleRes.ok) {
-          throw new Error(`Could not load sample screenshot (HTTP ${sampleRes.status}).`);
-        }
-        uploadBlob = await sampleRes.blob();
-        uploadName = selectedSamplePath.split("/").pop() || "sample_screenshot.png";
-      }
-
+      const { blob, filename } = await resolveImageUpload();
       const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
       const formData = new FormData();
-      formData.append("file", uploadBlob, uploadName);
+      formData.append("file", blob, filename);
 
       const url = `${apiBase}/api/vision/detect-cards?conf_threshold=${confThreshold.toFixed(2)}`;
       const res = await fetch(url, { method: "POST", body: formData });
@@ -120,6 +172,160 @@ export function VisionPanel({
     }
   };
 
+  const handleAnalyzeFusion = async (overrideTranscript?: string, overrideConf?: number | null) => {
+    if (isDetecting) return;
+    if (!selectedFile && !selectedSamplePath) {
+      setErrorMsg("Upload a screenshot or choose a sample screenshot before fusing context.");
+      return;
+    }
+    const finalTranscript = (overrideTranscript ?? fusionTranscript).trim();
+    if (!finalTranscript) {
+      setErrorMsg("Speak or enter a finalized command before running Voice + Vision fusion.");
+      return;
+    }
+
+    setIsDetecting(true);
+    setErrorMsg(null);
+    setFusionConfirmed(false);
+    setMockOutcomeNote(null);
+
+    try {
+      const { blob, filename } = await resolveImageUpload();
+      const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
+      const formData = new FormData();
+      formData.append("file", blob, filename);
+      formData.append("transcript", finalTranscript.slice(0, 500));
+      formData.append("is_final", "true");
+      formData.append("execution_mode", executionMode);
+      formData.append("conf_threshold", confThreshold.toFixed(2));
+      const confToSend = overrideConf !== undefined ? overrideConf : fusionSpeechConf;
+      if (confToSend !== null && Number.isFinite(confToSend)) {
+        formData.append("asr_confidence", String(confToSend));
+      }
+
+      const res = await fetch(`${apiBase}/api/fusion/analyze`, {
+        method: "POST",
+        body: formData,
+      });
+      const payload = (await res.json().catch(() => null)) as
+        | (FusionAnalysisResponse & { detail?: string; message?: string })
+        | null;
+
+      if (!res.ok) {
+        throw new Error(
+          payload?.message || payload?.detail || `Context fusion failed (HTTP ${res.status}).`
+        );
+      }
+      if (!payload) {
+        throw new Error("Empty response from /api/fusion/analyze.");
+      }
+
+      setFusionResult(payload);
+      setResult(payload.vision_summary);
+      setFusionAnnouncement(
+        `Context fusion status: ${payload.context_match_status}. ${payload.validation_explanation}`
+      );
+      onLogEvent(
+        `Context fusion [${payload.context_match_status}] for "${finalTranscript}" (${payload.vision_summary.detections.length} visual detections).`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Context fusion request failed.";
+      setErrorMsg(msg);
+      setFusionResult(null);
+    } finally {
+      setIsDetecting(false);
+    }
+  };
+
+  const handleToggleFusionSpeak = () => {
+    if (isDetecting) return;
+    if (fusionListening && fusionSpeechRef.current) {
+      fusionSpeechRef.current.stop();
+      return;
+    }
+
+    const ws = new WebSpeechSession();
+    fusionSpeechRef.current = ws;
+    setFusionListening(true);
+    setFusionInterim("");
+    setErrorMsg(null);
+
+    ws.start({
+      lang: speechLocale,
+      mode: speechMode,
+      onInterim: (text) => {
+        // Interim speech stays display-only and NEVER triggers /api/fusion/analyze.
+        setFusionInterim(text);
+      },
+      onComplete: (outcome) => {
+        fusionSpeechRef.current = null;
+        setFusionListening(false);
+        setFusionInterim("");
+        if (!outcome.transcript) {
+          setErrorMsg("No speech recognized. Speak clearly or enter a command below.");
+          return;
+        }
+        setFusionTranscript(outcome.transcript);
+        setFusionSpeechConf(outcome.confidence);
+        if (selectedFile || selectedSamplePath) {
+          void handleAnalyzeFusion(outcome.transcript, outcome.confidence);
+        }
+      },
+      onError: (_code, message) => {
+        fusionSpeechRef.current = null;
+        setFusionListening(false);
+        setFusionInterim("");
+        setErrorMsg(message);
+      },
+    });
+  };
+
+  const handleConfirmFusion = async () => {
+    if (!fusionResult) return;
+    setFusionConfirmed(true);
+    if (
+      executionMode === "mock_arena" &&
+      fusionResult.executable_in_mock_arena &&
+      fusionResult.original_transcript
+    ) {
+      const outcome = await onExecuteMockCommand(
+        fusionResult.original_transcript,
+        fusionResult.speech_confidence,
+        true
+      );
+      if (outcome) {
+        setMockOutcomeNote(outcome.message);
+        setFusionAnnouncement(`Confirmed & simulated in Mock Arena: ${outcome.message}`);
+      }
+      return;
+    }
+    setMockOutcomeNote("Confirmed read-only visual/advisory interpretation (live game untouched).");
+    setFusionAnnouncement("Read-only interpretation confirmed.");
+  };
+
+  const handleEditFusion = () => {
+    setFusionConfirmed(false);
+    setMockOutcomeNote(null);
+    setFusionAnnouncement("Edit the finalized command text and run context fusion again.");
+    transcriptInputRef.current?.focus();
+  };
+
+  const handleRepeatFusion = () => {
+    setFusionResult(null);
+    setFusionConfirmed(false);
+    setMockOutcomeNote(null);
+    setFusionTranscript("");
+    setFusionSpeechConf(null);
+    setFusionAnnouncement("Context fusion cleared. Speak or enter a new finalized command.");
+  };
+
+  const handleRejectFusion = () => {
+    setFusionResult(null);
+    setFusionConfirmed(false);
+    setMockOutcomeNote(null);
+    setFusionAnnouncement("Suggestion rejected cleanly without executing.");
+  };
+
   const modelBadgeText =
     backendStatus !== "connected"
       ? "Backend Disconnected"
@@ -137,10 +343,10 @@ export function VisionPanel({
       <div className="vx-bench-header">
         <div>
           <h2 id="vx-vision-heading" className="vx-stage-title">
-            YOLO11s Screenshot Detection
+            YOLO11s Vision &amp; Voice Context Fusion
           </h2>
           <p className="vx-bench-subtitle">
-            Read-only ONNX Runtime card and unit detection (640×640, 155 classes). Detections never trigger live gameplay input or Mock Arena actions autonomously.
+            Read-only ONNX Runtime card detection (640×640, 155 classes) fused with finalized speech commands. Live Clash Royale remains strictly advisory-only.
           </p>
         </div>
 
@@ -210,12 +416,162 @@ export function VisionPanel({
             {isDetecting ? "Detecting..." : "Run Detection"}
           </button>
         </div>
+
+        <div className="vx-fusion-command-bar">
+          <div className="vx-vision-field vx-fusion-input-grow">
+            <label className="vx-field-label" htmlFor="vx-fusion-transcript">
+              Finalized Voice / Text Command for Context Fusion
+            </label>
+            <input
+              ref={transcriptInputRef}
+              id="vx-fusion-transcript"
+              type="text"
+              className="vx-text-input"
+              placeholder='e.g., "Where is Mortar?", "What cards are detected?", or "Play Fireball on the left lane"'
+              value={fusionTranscript}
+              onChange={(e) => {
+                setFusionTranscript(e.target.value);
+                setFusionSpeechConf(null);
+              }}
+              maxLength={500}
+              disabled={isDetecting || fusionListening}
+            />
+            {fusionListening && fusionInterim && (
+              <span className="vx-val-reason">Interim (not parsed): &ldquo;{fusionInterim}&rdquo;</span>
+            )}
+          </div>
+
+          <div className="vx-fusion-action-btns">
+            {webSpeechSupported && (
+              <button
+                type="button"
+                className="vx-reset-btn"
+                onClick={handleToggleFusionSpeak}
+                disabled={isDetecting}
+              >
+                {fusionListening ? "Stop Speaking" : `Speak (${speechLocale})`}
+              </button>
+            )}
+            {recognizedText && (
+              <button
+                type="button"
+                className="vx-reset-btn"
+                onClick={() => {
+                  setFusionTranscript(recognizedText);
+                  setFusionSpeechConf(asrConfidence);
+                }}
+                disabled={isDetecting || fusionListening}
+              >
+                Use Last Voice Transcript
+              </button>
+            )}
+            <button
+              type="button"
+              className="vx-confirm-btn vx-vision-detect-btn"
+              onClick={() => void handleAnalyzeFusion()}
+              disabled={
+                isDetecting ||
+                fusionListening ||
+                (!selectedFile && !selectedSamplePath) ||
+                !fusionTranscript.trim()
+              }
+            >
+              Analyze Voice + Vision Context
+            </button>
+          </div>
+        </div>
       </div>
 
       {errorMsg && (
         <div className="vx-error-banner" role="alert">
           <div>{errorMsg}</div>
         </div>
+      )}
+
+      <div className="vx-sr-live" role="status" aria-live="polite">
+        {fusionAnnouncement ?? ""}
+      </div>
+
+      {fusionResult && (
+        <section className="vx-fusion-result-card" aria-label="Voice and Vision Context Fusion Result">
+          <div className="vx-section-header">
+            <h3 className="vx-section-title">Combined Voice + Vision Interpretation</h3>
+            <span className="vx-tag vx-tag-blue">
+              {executionMode === "mock_arena" ? "Mock Arena Mode" : "Advisory Read-Only"}
+            </span>
+          </div>
+
+          <div className="vx-fusion-metrics-grid">
+            <div className="vx-metric-cell">
+              <span className="vx-field-label">Speech Confidence</span>
+              <strong>
+                {fusionResult.speech_confidence !== null &&
+                Number.isFinite(fusionResult.speech_confidence)
+                  ? `${(fusionResult.speech_confidence * 100).toFixed(1)}%`
+                  : "Not measured"}
+              </strong>
+            </div>
+            <div className="vx-metric-cell">
+              <span className="vx-field-label">Detection Confidence</span>
+              <strong>
+                {fusionResult.detection_confidence !== null &&
+                Number.isFinite(fusionResult.detection_confidence)
+                  ? `${(fusionResult.detection_confidence * 100).toFixed(1)}%`
+                  : "None detected"}
+              </strong>
+            </div>
+            <div className="vx-metric-cell">
+              <span className="vx-field-label">Context-Match Status</span>
+              <strong>{fusionResult.context_match_status}</strong>
+            </div>
+            <div className="vx-metric-cell">
+              <span className="vx-field-label">Validation Status</span>
+              <strong>{fusionResult.command_validation_status}</strong>
+            </div>
+          </div>
+
+          <p className="vx-val-suggested">{fusionResult.validation_explanation}</p>
+
+          {fusionResult.relevant_detections.length > 0 && (
+            <div className="vx-val-reason">
+              Relevant boxes:{" "}
+              {fusionResult.relevant_detections
+                .map(
+                  (m) =>
+                    `${m.class_name} (${(m.detection_confidence * 100).toFixed(1)}%, ${m.spatial_region}, [${m.bbox.x1}, ${m.bbox.y1}, ${m.bbox.x2}, ${m.bbox.y2}])`
+                )
+                .join(" | ")}
+            </div>
+          )}
+
+          <div className="vx-recovery-actions" role="group" aria-label="Context fusion confirmation controls">
+            <button
+              type="button"
+              className="vx-confirm-btn"
+              onClick={() => void handleConfirmFusion()}
+              disabled={fusionConfirmed || isDetecting}
+            >
+              {fusionResult.executable_in_mock_arena && executionMode === "mock_arena"
+                ? "Confirm & Execute in Mock Arena"
+                : "Confirm Interpretation"}
+            </button>
+            <button type="button" className="vx-reset-btn" onClick={handleEditFusion} disabled={isDetecting}>
+              Edit
+            </button>
+            <button type="button" className="vx-reset-btn" onClick={handleRepeatFusion} disabled={isDetecting}>
+              Repeat
+            </button>
+            <button type="button" className="vx-reset-btn" onClick={handleRejectFusion} disabled={isDetecting}>
+              Reject
+            </button>
+          </div>
+
+          {mockOutcomeNote && (
+            <p className="vx-confirmed-command-box" role="status">
+              {mockOutcomeNote}
+            </p>
+          )}
+        </section>
       )}
 
       <div className="vx-vision-grid">

@@ -1329,4 +1329,170 @@ describe("VOXARE Companion Dashboard", () => {
       expect(screen.getByRole("alert")).toHaveTextContent(/YOLO11s ONNX model not found/i);
     });
   });
+
+  it("fuses finalized voice transcript with YOLO detections, keeps confidences separate, blocks interim, and gates Mock Arena", async () => {
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: vi.fn(() => "blob:mock-fusion-screen"),
+      revokeObjectURL: vi.fn(),
+    });
+
+    interface FakeFusionRec {
+      onresult: ((e: unknown) => void) | null;
+      onerror: ((e: unknown) => void) | null;
+      onend: (() => void) | null;
+    }
+    const fusionRecRef: { current: FakeFusionRec | null } = { current: null };
+    class FusionSpeechRec {
+      lang = "en-IN";
+      interimResults = true;
+      continuous = true;
+      maxAlternatives = 3;
+      onresult: ((e: unknown) => void) | null = null;
+      onerror: ((e: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      start() {
+        fusionRecRef.current = this;
+      }
+      stop() {
+        this.onend?.();
+      }
+      abort() {}
+    }
+    vi.stubGlobal("SpeechRecognition", FusionSpeechRec);
+
+    const calledUrls: string[] = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url.endsWith("/health") || url.endsWith("/api/speech/engines") || url.endsWith("/api/arena/state")) {
+        return createMockFetch({ arenaElixir: 8 })(input);
+      }
+      if (url.endsWith("/api/vision/status")) {
+        return new Response(
+          JSON.stringify({
+            available: true,
+            model: "YOLO11s",
+            model_path: "models/yolo/best.onnx",
+            provider: "CPUExecutionProvider",
+            num_classes: 155,
+            input_size: [640, 640],
+            message: "YOLO11s ONNX ready",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/fusion/analyze")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            original_transcript: "Play Giant at left bridge",
+            is_final_transcript: true,
+            speech_confidence: 0.9,
+            detection_confidence: 0.6476,
+            intent_kind: "deploy_command",
+            parsed_command: null,
+            vision_summary: {
+              success: true,
+              model: "YOLO11s",
+              model_status: "ready",
+              image_width: 720,
+              image_height: 1600,
+              preprocess_ms: 6.2,
+              inference_ms: 74.0,
+              postprocess_ms: 15.0,
+              total_ms: 95.2,
+              conf_threshold: 0.25,
+              iou_threshold: 0.45,
+              detections: [
+                {
+                  class_name: "mortar",
+                  class_id: 98,
+                  confidence: 0.6476,
+                  bbox: { x1: 6, y1: 0, x2: 719, y2: 536 },
+                },
+              ],
+              message: "Detected 1 object(s).",
+            },
+            relevant_detections: [
+              {
+                class_name: "mortar",
+                class_id: 98,
+                detection_confidence: 0.6476,
+                bbox: { x1: 6, y1: 0, x2: 719, y2: 536 },
+                spatial_region: "center (opponent upper arena)",
+                horizontal_side: "center",
+                match_kind: "summary",
+              },
+            ],
+            context_match_status: "not_detected",
+            ambiguity_status: "clear",
+            command_validation_status: "valid_for_mock_confirmation",
+            validation_explanation: "'Giant' was not detected in the screenshot (detected instead: mortar (64.8%)). Confirm if you still intend a Mock Arena action.",
+            confirmation_required: true,
+            executable_in_mock_arena: true,
+            execution_mode: "mock_arena",
+            stage_latency_ms: { vision_ms: 74.0, parse_ms: 0.9, fusion_ms: 0.4, total_ms: 75.3 },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/pipeline/execute")) {
+        return createMockFetch({ arenaElixir: 3, pipelineExecuted: true })(input);
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+
+    render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /Vision \(YOLO11s\)/i }));
+
+    const uploadInput = await screen.findByLabelText(/Upload Clash Royale Screenshot/i);
+    const file = new File([new Uint8Array(64)], "screen.png", { type: "image/png" });
+    fireEvent.change(uploadInput, { target: { files: [file] } });
+
+    // Start speaking in Vision panel: interim stays display-only and NEVER triggers /api/fusion/analyze
+    fireEvent.click(screen.getByRole("button", { name: /Speak \(en-IN\)/i }));
+    fusionRecRef.current?.onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: false, 0: { transcript: "play giant" } }],
+    });
+    expect(await screen.findByText(/Interim \(not parsed\): “play giant”/i)).toBeInTheDocument();
+    expect(calledUrls.filter((u) => u.endsWith("/api/fusion/analyze"))).toHaveLength(0);
+
+    // Finalize speech -> fuses context automatically WITHOUT auto-executing Mock Arena
+    fusionRecRef.current?.onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: true, 0: { transcript: "Play Giant at left bridge", confidence: 0.9 } }],
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Stop Speaking/i }));
+
+    const fusionSection = await screen.findByRole("region", {
+      name: /Voice and Vision Context Fusion Result/i,
+    });
+    expect(fusionSection).toHaveTextContent("90.0%");
+    expect(fusionSection).toHaveTextContent("64.8%");
+    expect(fusionSection).toHaveTextContent("not_detected");
+    expect(fusionSection).toHaveTextContent("valid_for_mock_confirmation");
+    expect(calledUrls.filter((u) => u.endsWith("/api/pipeline/execute"))).toHaveLength(0);
+
+    // Reject clears without executing
+    fireEvent.click(screen.getByRole("button", { name: /^Reject$/i }));
+    expect(calledUrls.filter((u) => u.endsWith("/api/pipeline/execute"))).toHaveLength(0);
+
+    // Re-run via Analyze button -> Confirm executes inside Mock Arena ONLY
+    fireEvent.change(screen.getByLabelText(/Finalized Voice \/ Text Command for Context Fusion/i), {
+      target: { value: "Play Giant at left bridge" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Analyze Voice \+ Vision Context/i }));
+    const confirmMockBtn = await screen.findByRole("button", {
+      name: /Confirm & Execute in Mock Arena/i,
+    });
+    fireEvent.click(confirmMockBtn);
+
+    await waitFor(() => {
+      expect(calledUrls.filter((u) => u.endsWith("/api/pipeline/execute"))).toHaveLength(1);
+    });
+    expect(screen.getAllByText(/Executed inside Mock Arena/i).length).toBeGreaterThanOrEqual(1);
+  });
 });

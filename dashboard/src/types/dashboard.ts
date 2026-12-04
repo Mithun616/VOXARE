@@ -317,3 +317,40 @@ export interface CardDetectionResponse {
   detections: YoloCardDetection[];
   message: string;
 }
+
+export interface MatchedVisualObject {
+  class_name: string;
+  class_id: number;
+  detection_confidence: number;
+  bbox: YoloBoundingBox;
+  spatial_region: string;
+  horizontal_side: string;
+  match_kind: string;
+}
+
+export interface FusionLatencyMetrics {
+  vision_ms: number;
+  parse_ms: number;
+  fusion_ms: number;
+  total_ms: number;
+}
+
+export interface FusionAnalysisResponse {
+  success: boolean;
+  original_transcript: string;
+  is_final_transcript: boolean;
+  speech_confidence: number | null;
+  detection_confidence: number | null;
+  intent_kind: string;
+  parsed_command: CommandParseResponse | null;
+  vision_summary: CardDetectionResponse;
+  relevant_detections: MatchedVisualObject[];
+  context_match_status: string;
+  ambiguity_status: string;
+  command_validation_status: string;
+  validation_explanation: string;
+  confirmation_required: boolean;
+  executable_in_mock_arena: boolean;
+  execution_mode: ExecutionMode;
+  stage_latency_ms: FusionLatencyMetrics;
+}

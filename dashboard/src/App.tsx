@@ -1066,6 +1066,13 @@ export function App() {
               backendStatus={backendStatus}
               visionStatus={visionStatus}
               scenarios={SAMPLE_SCENARIOS}
+              executionMode={executionMode}
+              recognizedText={recognizedText}
+              asrConfidence={asrConfidence}
+              webSpeechSupported={webSpeechSupported}
+              speechLocale={speechLocale}
+              speechMode={speechMode}
+              onExecuteMockCommand={executeThroughPipeline}
               onLogEvent={(msg) => appendEvent("vision", msg)}
             />
           </main>
