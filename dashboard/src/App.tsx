@@ -49,9 +49,11 @@ export function App() {
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>(SAMPLE_SCENARIOS[0].id);
   const [showRegionOverlays, setShowRegionOverlays] = useState<boolean>(true);
   const [voiceMode, setVoiceMode] = useState<VoiceMode>("transcribe");
-  const [engineChoice, setEngineChoice] = useState<TranscribeEngineChoice>("auto");
-  const [speechLocale, setSpeechLocale] = useState<SpeechLocaleChoice>("en-US");
   const webSpeechSupported = useMemo(() => isWebSpeechSupported(), []);
+  const [engineChoice, setEngineChoice] = useState<TranscribeEngineChoice>(() =>
+    webSpeechSupported ? "web-speech" : "auto"
+  );
+  const [speechLocale, setSpeechLocale] = useState<SpeechLocaleChoice>("en-IN");
 
   const [captureState, setCaptureState] = useState<VoiceCaptureState>("idle");
   const [waveformLevels, setWaveformLevels] = useState<number[]>([]);
@@ -294,6 +296,8 @@ export function App() {
   const parseTranscriptWithBackend = useCallback(
     async (transcript: string, confidence: number | null = null) => {
       const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
+      setExecutionOutcome(null);
+      setPipelineError(null);
       const res = await fetch(`${apiBase}/api/commands/parse`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -305,10 +309,15 @@ export function App() {
       const parsed = (await res.json()) as CommandParseResponse;
       setParsedCommand(parsed);
       setCorrectionConfirmed(false);
-      await executeThroughPipeline(transcript, confidence, false);
+
+      // Priority 5: In Advisory Only mode, obtain read-only recommendation safely without execution.
+      // In Mock Arena mode, ALWAYS await explicit user confirmation before executing!
+      if (executionMode === "advisory_only") {
+        await executeThroughPipeline(transcript, confidence, false);
+      }
       return parsed;
     },
-    [executeThroughPipeline]
+    [executionMode, executeThroughPipeline]
   );
 
   const handleResetArena = async () => {

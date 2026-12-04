@@ -284,6 +284,13 @@ describe("VOXARE Companion Dashboard", () => {
     const micStopBtn = await screen.findByRole("button", { name: /Stop recording/i });
     fireEvent.click(micStopBtn);
 
+    // Parsed command waits for confirmation before mutating Mock Arena
+    const confirmExecBtn = await screen.findByRole("button", { name: /Confirm & Execute/i });
+    expect(screen.getByText("8/10")).toBeInTheDocument();
+    expect(screen.getByText(/AWAITING CONFIRMATION/i)).toBeInTheDocument();
+
+    fireEvent.click(confirmExecBtn);
+
     await waitFor(() => {
       expect(screen.getByText("3/10")).toBeInTheDocument();
     });
@@ -425,12 +432,12 @@ describe("VOXARE Companion Dashboard", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Stop recording/i }));
 
     const confirmBtn = await screen.findByRole("button", { name: /Confirm Interpretation/i });
-    expect(pipelinePayloads[0]?.confirm_proposed).toBe(false);
+    expect(pipelinePayloads).toHaveLength(0);
     expect(screen.getAllByText(/NEEDS CONFIRMATION/i).length).toBeGreaterThanOrEqual(1);
 
     fireEvent.click(confirmBtn);
     await waitFor(() => {
-      expect(pipelinePayloads[1]?.confirm_proposed).toBe(true);
+      expect(pipelinePayloads[0]?.confirm_proposed).toBe(true);
     });
     expect(screen.getByText(/EXECUTED \(MOCK ARENA\)/i)).toBeInTheDocument();
   });
@@ -510,7 +517,19 @@ describe("VOXARE Companion Dashboard", () => {
     });
   });
 
-  it("supports optional Web Speech API engine with Indian English locale and offline fallback", async () => {
+  it("defaults to Web Speech en-IN when supported, shows interim without executing, parses final once, and falls back offline on network error", async () => {
+    interface FakeRecognitionInstance {
+      lang: string;
+      onresult: ((e: unknown) => void) | null;
+      onerror: ((e: unknown) => void) | null;
+      onend: (() => void) | null;
+    }
+    const recorderRef: { current: FakeRecognitionInstance | null } = { current: null };
+    const captureInstance = (inst: FakeRecognitionInstance) => {
+      recorderRef.current = inst;
+    };
+    let shouldErrorNext = false;
+
     class MockWebSpeechRecognition {
       lang = "en-US";
       interimResults = false;
@@ -520,29 +539,156 @@ describe("VOXARE Companion Dashboard", () => {
       onerror: ((e: unknown) => void) | null = null;
       onend: (() => void) | null = null;
       start() {
-        // Trigger network error to test graceful fallback recovery button
-        window.setTimeout(() => {
-          this.onerror?.({ error: "network" });
-        }, 10);
+        captureInstance(this);
+        if (shouldErrorNext) {
+          window.setTimeout(() => this.onerror?.({ error: "network" }), 5);
+        }
       }
-      stop() {}
+      stop() {
+        this.onend?.();
+      }
       abort() {}
     }
     vi.stubGlobal("webkitSpeechRecognition", MockWebSpeechRecognition);
-    vi.stubGlobal("fetch", createMockFetch({ arenaElixir: 8 }));
+
+    const calledUrls: string[] = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url.endsWith("/health")) {
+        return new Response(
+          JSON.stringify({ status: "ok", service: "VOXARE", version: "0.2.0", environment: "dev" }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/speech/engines")) {
+        return new Response(
+          JSON.stringify({
+            hardware: { cpu: "TestCPU", cpu_cores: 4, cuda_available: false, cuda_device_count: 0 },
+            engines: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/arena/state")) {
+        return new Response(
+          JSON.stringify({
+            hand: ["Arrows", "Fireball", "Giant", "Minions"],
+            next_card: "Musketeer",
+            deck_cycle: ["Knight", "Valkyrie", "Archers"],
+            elixir: 8,
+            max_elixir: 10,
+            enemy_left_princess_down: false,
+            enemy_right_princess_down: true,
+            updated_at_ms: Date.now(),
+            action_history: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/commands/parse")) {
+        return new Response(
+          JSON.stringify({
+            original_transcript: "Deploy Giant at the left bridge",
+            proposed_transcript: null,
+            actions: [
+              {
+                action: "deploy",
+                card: "Giant",
+                target_type: "bridge",
+                target_side: "left",
+                target_phrase: "left bridge",
+                confidence: 0.9,
+                notes: "exact",
+              },
+            ],
+            corrections: [],
+            asr_confidence: null,
+            confirmation_required: false,
+            executable: true,
+            status: "parsed",
+            message: "Parsed",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/pipeline/execute")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { execution_mode?: string };
+        return new Response(
+          JSON.stringify({
+            execution_mode: body.execution_mode ?? "mock_arena",
+            executed: body.execution_mode === "mock_arena",
+            blocked_by_safety_policy: body.execution_mode === "advisory_only",
+            decision: {
+              valid: true,
+              execution_mode: body.execution_mode ?? "mock_arena",
+              stale_state: false,
+              confirmation_required: false,
+              overall_reason: "OK",
+              action_details: [],
+              projected_elixir: 3,
+            },
+            records: [],
+            arena_state: null,
+            message: body.execution_mode === "advisory_only" ? "Advisory only" : "Executed Giant",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal("fetch", mockFetch);
 
     render(<App />);
     const engineSelect = await screen.findByLabelText(/Speech recognition engine/i);
-    fireEvent.change(engineSelect, { target: { value: "web-speech" } });
-
     const localeSelect = await screen.findByLabelText(/Web Speech accent language/i);
-    fireEvent.change(localeSelect, { target: { value: "en-IN" } });
+    expect(engineSelect).toHaveValue("web-speech");
+    expect(localeSelect).toHaveValue("en-IN");
 
+    // Start en-IN speech recognition
     fireEvent.click(screen.getByRole("button", { name: /Start microphone recording/i }));
+    expect(recorderRef.current?.lang).toBe("en-IN");
 
+    // Interim transcript updates UI without calling parser or execute
+    recorderRef.current?.onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: false, 0: { transcript: "deploy giant" } }],
+    });
+    expect(await screen.findByText(/Interim \(not executed\): “deploy giant”/i)).toBeInTheDocument();
+    expect(calledUrls.filter((u) => u.endsWith("/api/commands/parse"))).toHaveLength(0);
+    expect(calledUrls.filter((u) => u.endsWith("/api/pipeline/execute"))).toHaveLength(0);
+
+    // Finalize transcript (confidence=0 -> normalized to null / Not measured)
+    recorderRef.current?.onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: true, 0: { transcript: "Deploy Giant at the left bridge", confidence: 0 } }],
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Stop recording/i }));
+
+    // Final transcript parsed ONCE; Mock Arena waits for confirmation; no backend STT endpoints called
+    const confirmExecBtn = await screen.findByRole("button", { name: /Confirm & Execute/i });
+    expect(calledUrls.filter((u) => u.endsWith("/api/commands/parse"))).toHaveLength(1);
+    expect(calledUrls.filter((u) => u.includes("/api/speech/transcribe"))).toHaveLength(0);
+    expect(calledUrls.filter((u) => u.includes("/api/speech/benchmark"))).toHaveLength(0);
+    expect(calledUrls.filter((u) => u.endsWith("/api/pipeline/execute"))).toHaveLength(0);
+    expect(screen.getByText(/Not measured/i)).toBeInTheDocument();
+
+    // Confirm executes Mock Arena
+    fireEvent.click(confirmExecBtn);
+    await waitFor(() => {
+      expect(calledUrls.filter((u) => u.endsWith("/api/pipeline/execute"))).toHaveLength(1);
+    });
+    expect(screen.getByText(/EXECUTED \(MOCK ARENA\)/i)).toBeInTheDocument();
+
+    // Switching to Advisory Only prevents execution button and returns read-only
+    fireEvent.click(screen.getByRole("tab", { name: /Advisory Only \(Read-Only\)/i }));
+    expect(screen.queryByRole("button", { name: /Confirm & Execute/i })).not.toBeInTheDocument();
+
+    // Trigger Web Speech network error -> Switch to Offline Engine fallback
+    shouldErrorNext = true;
+    fireEvent.click(screen.getByRole("button", { name: /Start microphone recording/i }));
     const fallbackBtn = await screen.findByRole("button", { name: /Switch to Offline Engine/i });
     expect(screen.getByRole("alert")).toHaveTextContent(/network error/i);
-
     fireEvent.click(fallbackBtn);
     expect(engineSelect).toHaveValue("auto");
   });

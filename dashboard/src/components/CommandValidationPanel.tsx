@@ -49,9 +49,30 @@ export function CommandValidationPanel({
       displayStatus = "REJECTED";
       badgeClass = "is-invalid";
     }
+  } else if (parsedCommand && executionMode === "mock_arena") {
+    if (parsedCommand.status === "ambiguous" || parsedCommand.status === "unrecognized") {
+      displayStatus = parsedCommand.status === "ambiguous" ? "AMBIGUOUS (BLOCKED)" : "UNRECOGNIZED";
+      badgeClass = "is-invalid";
+    } else if (parsedCommand.confirmation_required) {
+      displayStatus = "NEEDS CONFIRMATION";
+      badgeClass = "is-warn";
+    } else if (evaluation.isValid) {
+      displayStatus = "AWAITING CONFIRMATION";
+      badgeClass = "is-warn";
+    } else {
+      displayStatus = "INVALID COMMAND";
+      badgeClass = "is-invalid";
+    }
   }
 
   const primaryAction = parsedCommand?.actions[0];
+  const canConfirmMockExecute =
+    executionMode === "mock_arena" &&
+    parsedCommand !== null &&
+    parsedCommand.status !== "ambiguous" &&
+    parsedCommand.status !== "unrecognized" &&
+    !executionOutcome?.executed &&
+    (parsedCommand.confirmation_required || evaluation.isValid);
 
   return (
     <section className="vx-panel" aria-labelledby="vx-validation-heading">
@@ -70,25 +91,29 @@ export function CommandValidationPanel({
       </div>
 
       <div className="vx-validation-rows">
-        {(parsedCommand?.proposed_transcript || parsedCommand?.confirmation_required) && (
+        {parsedCommand && (parsedCommand.proposed_transcript || canConfirmMockExecute) && (
           <div className="vx-val-item vx-correction-box">
             <div className="vx-correction-head">
               <span className="vx-field-label">
                 {parsedCommand.proposed_transcript
                   ? "Proposed Safe Correction"
-                  : "Confirmation Required"}
+                  : "Mock Arena Execution Gate"}
               </span>
-              {parsedCommand.confirmation_required && !correctionConfirmed && (
+              {canConfirmMockExecute && (
                 <button
                   type="button"
                   className="vx-confirm-btn"
                   onClick={onConfirmCorrection}
                   disabled={isBusy}
                 >
-                  Confirm Interpretation
+                  {parsedCommand.confirmation_required
+                    ? "Confirm Interpretation"
+                    : "Confirm & Execute"}
                 </button>
               )}
-              {correctionConfirmed && <span className="vx-confirmed-pill">Confirmed</span>}
+              {correctionConfirmed && executionOutcome?.executed && (
+                <span className="vx-confirmed-pill">Executed</span>
+              )}
             </div>
             {parsedCommand.proposed_transcript && (
               <p className="vx-val-value">&ldquo;{parsedCommand.proposed_transcript}&rdquo;</p>

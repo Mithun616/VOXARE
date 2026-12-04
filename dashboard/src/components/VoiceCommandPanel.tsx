@@ -97,14 +97,14 @@ export function VoiceCommandPanel({
 
   const transcriptDisplay = isListening
     ? interimText
-      ? `“${interimText}”`
+      ? `Interim (not executed): “${interimText}”`
       : engineChoice === "web-speech" && mode === "transcribe"
-        ? "Listening via Web Speech API... speak now, then press Stop."
+        ? `Listening via Web Speech (${speechLocale})... speak now, then press Stop.`
         : "Listening... speak your command, then press Stop."
     : isProcessing
       ? mode === "benchmark"
         ? "Running Vosk then Faster-Whisper..."
-        : "Transcribing offline speech..."
+        : "Parsing / transcribing speech..."
       : recognizedText
         ? `"${recognizedText}"`
         : "Speak your command.";
@@ -159,14 +159,14 @@ export function VoiceCommandPanel({
               onChange={(e) => onEngineChoiceChange(e.target.value as TranscribeEngineChoice)}
               disabled={isListening || isProcessing}
             >
-              <option value="auto">Auto (Faster-Whisper → Vosk Fallback, Offline)</option>
-              <option value="faster-whisper">Faster-Whisper (base.en, Offline)</option>
-              <option value="vosk">Vosk (small-en-us, Offline)</option>
               <option value="web-speech" disabled={!webSpeechSupported}>
                 {webSpeechSupported
-                  ? "Browser Web Speech API (Online Cloud)"
+                  ? "Browser Web Speech API (Default, Online)"
                   : "Web Speech API (Unsupported in this browser)"}
               </option>
+              <option value="auto">Auto Offline (Faster-Whisper → Vosk Fallback)</option>
+              <option value="faster-whisper">Faster-Whisper (base.en, Offline)</option>
+              <option value="vosk">Vosk (small-en-us, Offline)</option>
             </select>
             {engineChoice === "web-speech" && (
               <select
@@ -176,8 +176,8 @@ export function VoiceCommandPanel({
                 onChange={(e) => onSpeechLocaleChange(e.target.value as SpeechLocaleChoice)}
                 disabled={isListening || isProcessing}
               >
-                <option value="en-US">en-US</option>
                 <option value="en-IN">en-IN</option>
+                <option value="en-US">en-US</option>
               </select>
             )}
           </div>
