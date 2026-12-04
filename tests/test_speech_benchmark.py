@@ -122,7 +122,14 @@ def test_faster_whisper_mocked_transcription_and_cpu_fallback(tmp_path: Path, mo
             if device == "cuda":
                 raise RuntimeError("CUDA runtime unavailable")
 
-        def transcribe(self, audio, language: str = "en", beam_size: int = 1, vad_filter: bool = True):
+        def transcribe(
+            self,
+            audio,
+            language: str = "en",
+            beam_size: int = 1,
+            vad_filter: bool = True,
+            **kwargs,
+        ):
             return [_FakeSegment("Play Fireball near the left bridge.")], None
 
     fake_fw = types.ModuleType("faster_whisper")

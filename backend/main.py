@@ -189,4 +189,8 @@ async def benchmark_speech_engines(
 @app.post("/api/commands/parse", response_model=CommandParseResponse, tags=["commands"])
 def parse_command(payload: CommandParseRequest) -> CommandParseResponse:
     """Parse a recognized voice transcript into structured Clash Royale commands."""
-    return parse_gaming_command(payload.transcript)
+    return parse_gaming_command(
+        payload.transcript,
+        asr_confidence=payload.asr_confidence,
+        min_confidence=payload.min_confidence,
+    )

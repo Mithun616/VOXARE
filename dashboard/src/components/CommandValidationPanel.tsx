@@ -70,7 +70,11 @@ export function CommandValidationPanel({
         {parsedCommand && parsedCommand.actions.length > 0 && (
           <div className="vx-val-item">
             <span className="vx-field-label">
-              Parsed Action(s) ({parsedCommand.status})
+              Parsed Action(s) ({parsedCommand.status}
+              {parsedCommand.asr_confidence !== null
+                ? ` • ASR ${Math.round(parsedCommand.asr_confidence * 100)}%`
+                : ""}
+              )
             </span>
             <div className="vx-actions-list">
               {parsedCommand.actions.map((act, idx) => (

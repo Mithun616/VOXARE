@@ -1,5 +1,7 @@
 """Offline faster-whisper speech recognizer implementation with CUDA/CPU fallback."""
 
+import logging
+import math
 import os
 from pathlib import Path
 import time
@@ -14,6 +16,19 @@ from backend.speech.base import (
     SpeechModelNotFoundError,
     SpeechRecognizer,
     TARGET_SAMPLE_RATE,
+)
+
+
+logger = logging.getLogger(__name__)
+
+# Neutral Clash Royale vocabulary hint passed as Whisper initial_prompt to reduce
+# card/location misspellings without modifying raw outputs.
+CLASH_ROYALE_INITIAL_PROMPT = (
+    "Clash Royale voice commands: Play Fireball near the left bridge. "
+    "Play Fireball at the right bridge. Drop Valkyrie in the middle. "
+    "Deploy Knight in the left lane. Place Archers behind the king tower. "
+    "Mini P.E.K.K.A, Hog Rider, Giant, Minions, Musketeer, Arrows, Zap, "
+    "Skeleton Army, Goblin Barrel, Baby Dragon, Save some elixir."
 )
 
 
@@ -87,10 +102,16 @@ class FasterWhisperRecognizer(SpeechRecognizer):
         self._active_device: str = "cpu"
         self._active_compute_type: str = "int8"
         self._last_model_load_ms: Optional[float] = None
+        self._last_confidence: Optional[float] = None
+        self._cuda_runtime_failed: bool = False
 
     @property
     def model_size(self) -> str:
         return self._model_size
+
+    @property
+    def last_confidence(self) -> Optional[float]:
+        return self._last_confidence
 
     @property
     def active_device(self) -> str:
@@ -118,6 +139,8 @@ class FasterWhisperRecognizer(SpeechRecognizer):
 
     def _resolve_device_and_compute(self) -> Tuple[str, str]:
         cuda_ok, _ = detect_cuda_support()
+        if self._cuda_runtime_failed:
+            cuda_ok = False
         if self._requested_device == "auto":
             device = "cuda" if cuda_ok else "cpu"
         elif self._requested_device == "cuda" and not cuda_ok:
@@ -237,8 +260,28 @@ class FasterWhisperRecognizer(SpeechRecognizer):
         self._last_model_load_ms = round((time.perf_counter() - started) * 1000.0, 2)
         return self._model
 
+    def _run_whisper_decode(self, model, audio_float: np.ndarray) -> str:
+        segments, _info = model.transcribe(
+            audio_float,
+            language="en",
+            beam_size=2,
+            vad_filter=True,
+            initial_prompt=CLASH_ROYALE_INITIAL_PROMPT,
+        )
+        texts: list[str] = []
+        probs: list[float] = []
+        for segment in segments:
+            seg_text = str(segment.text).strip()
+            if seg_text:
+                texts.append(seg_text)
+            avg_logprob = getattr(segment, "avg_logprob", None)
+            if isinstance(avg_logprob, (int, float)):
+                probs.append(max(0.0, min(1.0, math.exp(float(avg_logprob)))))
+        self._last_confidence = round(sum(probs) / len(probs), 3) if probs else None
+        return " ".join(texts).strip()
+
     def transcribe_pcm16(self, pcm_bytes: bytes, sample_rate: int = TARGET_SAMPLE_RATE) -> str:
-        """Transcribe 16-bit mono PCM audio bytes using faster-whisper."""
+        """Transcribe 16-bit mono PCM audio bytes using faster-whisper with CUDA->CPU fallback."""
         if sample_rate != TARGET_SAMPLE_RATE:
             raise ValueError(
                 f"FasterWhisperRecognizer expects {TARGET_SAMPLE_RATE} Hz audio, got {sample_rate} Hz."
@@ -246,11 +289,16 @@ class FasterWhisperRecognizer(SpeechRecognizer):
 
         model = self._ensure_model_loaded()
         audio_float = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
-        segments, _info = model.transcribe(
-            audio_float,
-            language="en",
-            beam_size=1,
-            vad_filter=True,
-        )
-        texts = [str(segment.text).strip() for segment in segments if str(segment.text).strip()]
-        return " ".join(texts).strip()
+        try:
+            return self._run_whisper_decode(model, audio_float)
+        except Exception as exc:
+            if self._active_device == "cuda":
+                logger.warning(
+                    "CUDA transcription failed (%s); falling back to CPU int8 for faster-whisper.",
+                    exc,
+                )
+                self._cuda_runtime_failed = True
+                self._model = None
+                cpu_model = self._ensure_model_loaded()
+                return self._run_whisper_decode(cpu_model, audio_float)
+            raise

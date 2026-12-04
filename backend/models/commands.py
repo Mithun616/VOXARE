@@ -71,6 +71,18 @@ class CommandParseRequest(BaseModel):
         max_length=500,
         description="Recognized speech text to interpret (max 500 characters).",
     )
+    asr_confidence: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Optional recognizer acoustic confidence in [0.0, 1.0].",
+    )
+    min_confidence: float = Field(
+        default=0.65,
+        ge=0.0,
+        le=1.0,
+        description="Minimum confidence required before a command is marked executable.",
+    )
 
 
 class CommandParseResponse(BaseModel):
@@ -80,6 +92,8 @@ class CommandParseResponse(BaseModel):
     proposed_transcript: Optional[str] = None
     actions: List[ParsedAction] = Field(default_factory=list)
     corrections: List[TranscriptCorrection] = Field(default_factory=list)
+    asr_confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     confirmation_required: bool = False
+    executable: bool = False
     status: ParsingStatus
     message: str

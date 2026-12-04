@@ -1,0 +1,98 @@
+[
+  {
+    "id": "eval_01",
+    "category": "bridge_spell",
+    "prompt": "Play Fireball near the left bridge.",
+    "expected_card": "Fireball",
+    "expected_location": "left bridge",
+    "expected_action": "deploy"
+  },
+  {
+    "id": "eval_02",
+    "category": "bridge_spell",
+    "prompt": "Play Fireball at the right bridge.",
+    "expected_card": "Fireball",
+    "expected_location": "right bridge",
+    "expected_action": "deploy"
+  },
+  {
+    "id": "eval_03",
+    "category": "middle_troop",
+    "prompt": "Drop Valkyrie in the middle.",
+    "expected_card": "Valkyrie",
+    "expected_location": "middle",
+    "expected_action": "deploy"
+  },
+  {
+    "id": "eval_04",
+    "category": "lane_troop",
+    "prompt": "Deploy Knight in the left lane.",
+    "expected_card": "Knight",
+    "expected_location": "left lane",
+    "expected_action": "deploy"
+  },
+  {
+    "id": "eval_05",
+    "category": "lane_troop",
+    "prompt": "Place Hog Rider in the right lane.",
+    "expected_card": "Hog Rider",
+    "expected_location": "right lane",
+    "expected_action": "deploy"
+  },
+  {
+    "id": "eval_06",
+    "category": "tower_troop",
+    "prompt": "Place Archers behind the king tower.",
+    "expected_card": "Archers",
+    "expected_location": "king tower",
+    "expected_action": "deploy"
+  },
+  {
+    "id": "eval_07",
+    "category": "multi_word_card",
+    "prompt": "Drop Mini P.E.K.K.A at the left bridge.",
+    "expected_card": "Mini P.E.K.K.A",
+    "expected_location": "left bridge",
+    "expected_action": "deploy"
+  },
+  {
+    "id": "eval_08",
+    "category": "tower_troop",
+    "prompt": "Deploy Musketeer near the left tower.",
+    "expected_card": "Musketeer",
+    "expected_location": "left tower",
+    "expected_action": "deploy"
+  },
+  {
+    "id": "eval_09",
+    "category": "save_elixir",
+    "prompt": "Save some elixir.",
+    "expected_card": null,
+    "expected_location": null,
+    "expected_action": "save_elixir"
+  },
+  {
+    "id": "eval_10",
+    "category": "filler_words",
+    "prompt": "Um please play Arrows near the right bridge.",
+    "expected_card": "Arrows",
+    "expected_location": "right bridge",
+    "expected_action": "deploy"
+  },
+  {
+    "id": "eval_11",
+    "category": "multi_action",
+    "prompt": "Drop Giant in the left lane then place Minions at the left bridge.",
+    "expected_card": "Giant",
+    "expected_location": "left lane",
+    "expected_action": "deploy"
+  },
+  {
+    "id": "eval_12",
+    "category": "spell_swarms",
+    "prompt": "Use Zap on the right lane.",
+    "expected_card": "Zap",
+    "expected_location": "right lane",
+    "expected_action": "deploy"
+  }
+]

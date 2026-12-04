@@ -1,9 +1,11 @@
 """Offline Vosk speech recognizer implementation."""
 
 import json
+import logging
+import os
 from pathlib import Path
 import time
-from typing import Optional
+from typing import List, Optional
 
 from backend.config import settings
 from backend.models.speech import SpeechEngineStatus, SpeechHealthResponse
@@ -12,6 +14,20 @@ from backend.speech.base import (
     SpeechModelNotFoundError,
     SpeechRecognizer,
     TARGET_SAMPLE_RATE,
+)
+
+
+logger = logging.getLogger(__name__)
+
+# Optional Clash Royale phrase grammar used only when VOXARE_VOSK_GRAMMAR=true.
+CLASH_ROYALE_GRAMMAR_PHRASES: tuple[str, ...] = (
+    "play", "deploy", "drop", "place", "use", "put", "send", "cast",
+    "save", "some", "elixir", "hold", "wait", "then", "and", "near", "at", "in", "on", "behind", "the",
+    "fireball", "valkyrie", "knight", "archers", "giant", "minions", "musketeer", "arrows",
+    "mini", "pekka", "hog", "rider", "baby", "dragon", "skeleton", "army", "zap", "goblin", "barrel",
+    "wizard", "prince", "witch", "balloon", "bomber", "cannon", "tombstone", "goblins", "spear",
+    "left", "right", "middle", "center", "bridge", "lane", "tower", "king", "princess",
+    "um", "uh", "please", "[unk]",
 )
 
 
@@ -49,15 +65,30 @@ class VoskSpeechRecognizer(SpeechRecognizer):
 
     engine_name = "vosk"
 
-    def __init__(self, model_dir: Optional[Path] = None) -> None:
+    def __init__(
+        self,
+        model_dir: Optional[Path] = None,
+        use_gaming_grammar: Optional[bool] = None,
+    ) -> None:
         self._configured_dir = model_dir or settings.vosk_model_dir
+        if use_gaming_grammar is None:
+            self._use_gaming_grammar = (
+                os.getenv("VOXARE_VOSK_GRAMMAR", "false").lower() in {"1", "true", "yes"}
+            )
+        else:
+            self._use_gaming_grammar = use_gaming_grammar
         self._model = None
         self._loaded_model_path: Optional[Path] = None
         self._last_model_load_ms: Optional[float] = None
+        self._last_confidence: Optional[float] = None
 
     @property
     def last_model_load_ms(self) -> Optional[float]:
         return self._last_model_load_ms
+
+    @property
+    def last_confidence(self) -> Optional[float]:
+        return self._last_confidence
 
     @property
     def model_name(self) -> str:
@@ -137,24 +168,41 @@ class VoskSpeechRecognizer(SpeechRecognizer):
         return vosk, self._model
 
     def transcribe_pcm16(self, pcm_bytes: bytes, sample_rate: int = TARGET_SAMPLE_RATE) -> str:
-        """Transcribe 16-bit mono PCM audio bytes using KaldiRecognizer."""
+        """Transcribe 16-bit mono PCM audio bytes using KaldiRecognizer with word confidence."""
         vosk, model = self._ensure_model_loaded()
-        recognizer = vosk.KaldiRecognizer(model, sample_rate)
+        if self._use_gaming_grammar:
+            recognizer = vosk.KaldiRecognizer(
+                model, sample_rate, json.dumps(list(CLASH_ROYALE_GRAMMAR_PHRASES))
+            )
+        else:
+            recognizer = vosk.KaldiRecognizer(model, sample_rate)
+
+        if hasattr(recognizer, "SetWords"):
+            recognizer.SetWords(True)
 
         chunk_size = 4000
-        segments: list[str] = []
+        segments: List[str] = []
+        word_confs: List[float] = []
+
+        def _collect(payload_json: str) -> None:
+            parsed = json.loads(payload_json)
+            chunk_text = str(parsed.get("text", "")).strip()
+            if chunk_text:
+                segments.append(chunk_text)
+            for item in parsed.get("result", []) or []:
+                if isinstance(item, dict) and "conf" in item:
+                    try:
+                        word_confs.append(float(item["conf"]))
+                    except (TypeError, ValueError):
+                        pass
 
         for offset in range(0, len(pcm_bytes), chunk_size):
             chunk = pcm_bytes[offset : offset + chunk_size]
             if recognizer.AcceptWaveform(chunk):
-                result = json.loads(recognizer.Result())
-                chunk_text = str(result.get("text", "")).strip()
-                if chunk_text:
-                    segments.append(chunk_text)
+                _collect(recognizer.Result())
 
-        final_result = json.loads(recognizer.FinalResult())
-        final_text = str(final_result.get("text", "")).strip()
-        if final_text:
-            segments.append(final_text)
-
+        _collect(recognizer.FinalResult())
+        self._last_confidence = (
+            round(sum(word_confs) / len(word_confs), 3) if word_confs else None
+        )
         return " ".join(segments).strip()

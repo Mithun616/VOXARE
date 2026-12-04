@@ -141,12 +141,12 @@ export function App() {
   }, [checkBackendHealth]);
 
   const parseTranscriptWithBackend = useCallback(
-    async (transcript: string) => {
+    async (transcript: string, asrConfidence: number | null = null) => {
       const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
       const res = await fetch(`${apiBase}/api/commands/parse`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ transcript }),
+        body: JSON.stringify({ transcript, asr_confidence: asrConfidence }),
       });
       if (!res.ok) {
         throw new Error(`Command parser failed (HTTP ${res.status})`);
@@ -224,7 +224,7 @@ export function App() {
 
         appendEvent("voice", `Benchmark completed (${bench.summary_note})`);
         if (rawText) {
-          const parsed = await parseTranscriptWithBackend(rawText);
+          const parsed = await parseTranscriptWithBackend(rawText, primaryHit?.confidence ?? null);
           appendEvent("validation", `Parsed status=${parsed.status} for "${rawText}"`);
         } else {
           setParsedCommand(null);
@@ -275,7 +275,7 @@ export function App() {
         "voice",
         `Transcribed (${payload.duration_ms.toFixed(0)} ms): "${payload.text}"`
       );
-      const parsed = await parseTranscriptWithBackend(payload.text);
+      const parsed = await parseTranscriptWithBackend(payload.text, payload.confidence ?? null);
       appendEvent("validation", `Parser status: ${parsed.status} (${parsed.actions.length} action).`);
     } catch (err) {
       const message =

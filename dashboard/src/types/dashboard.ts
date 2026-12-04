@@ -54,6 +54,7 @@ export interface TranscriptionResponse {
     | "transcription_failed";
   text: string;
   engine: string;
+  confidence: number | null;
   duration_ms: number;
   audio_duration_seconds: number;
   message: string;
@@ -67,7 +68,10 @@ export interface EngineBenchmarkResult {
   wer: number | null;
   exact_match: boolean | null;
   card_match: boolean | null;
+  lane_match: boolean | null;
   location_match: boolean | null;
+  action_match: boolean | null;
+  confidence: number | null;
   latency_ms: number;
   model_load_ms: number | null;
   device: string;
@@ -106,7 +110,9 @@ export interface CommandParseResponse {
   proposed_transcript: string | null;
   actions: ParsedAction[];
   corrections: TranscriptCorrection[];
+  asr_confidence: number | null;
   confirmation_required: boolean;
+  executable: boolean;
   status: "parsed" | "needs_confirmation" | "ambiguous" | "unrecognized";
   message: string;
 }

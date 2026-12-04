@@ -41,6 +41,12 @@ class TranscriptionResponse(BaseModel):
     status: TranscriptionStatus = Field(..., description="Result status of transcription.")
     text: str = Field(default="", description="Recognized speech transcript.")
     engine: str = Field(..., description="Speech engine used for transcription.")
+    confidence: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Mean acoustic confidence reported by the recognizer when available.",
+    )
     duration_ms: float = Field(..., ge=0.0, description="Backend transcription duration in milliseconds.")
     audio_duration_seconds: float = Field(
         default=0.0,
@@ -89,7 +95,10 @@ class EngineBenchmarkResult(BaseModel):
     wer: Optional[float] = Field(default=None, ge=0.0)
     exact_match: Optional[bool] = None
     card_match: Optional[bool] = None
+    lane_match: Optional[bool] = None
     location_match: Optional[bool] = None
+    action_match: Optional[bool] = None
+    confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     latency_ms: float = Field(..., ge=0.0)
     model_load_ms: Optional[float] = Field(default=None, ge=0.0)
     device: str = "cpu"

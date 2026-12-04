@@ -11,6 +11,9 @@ import time
 from typing import List, Optional, Tuple
 
 from backend.commands.intent_parser import (
+    _parse_single_clause,
+    _split_clauses,
+    _strip_filler_words,
     extract_card_from_text,
     extract_location_from_text,
 )
@@ -91,25 +94,42 @@ def get_hardware_info() -> HardwareInfo:
 def _evaluate_gaming_accuracy(
     expected_transcript: str,
     raw_transcript: str,
-) -> Tuple[Optional[bool], Optional[bool]]:
-    """Compare raw recognized card and location against expected_transcript."""
+) -> Tuple[Optional[bool], Optional[bool], Optional[bool], Optional[bool]]:
+    """Compare raw uncorrected card, lane, location, and action against expected_transcript."""
     if not expected_transcript.strip():
-        return None, None
+        return None, None, None, None
 
-    exp_card = extract_card_from_text(expected_transcript)
-    hyp_card = extract_card_from_text(raw_transcript)
+    exp_clauses = _split_clauses(_strip_filler_words(expected_transcript))
+    hyp_clauses = _split_clauses(_strip_filler_words(raw_transcript))
+    exp_primary = exp_clauses[0] if exp_clauses else expected_transcript
+    hyp_primary = hyp_clauses[0] if hyp_clauses else raw_transcript
+
+    exp_card = extract_card_from_text(exp_primary)
+    hyp_card = extract_card_from_text(hyp_primary)
     card_match: Optional[bool] = (
         (exp_card == hyp_card) if exp_card is not None else None
     )
 
-    exp_type, exp_side, _, _ = extract_location_from_text(expected_transcript)
-    hyp_type, hyp_side, _, _ = extract_location_from_text(raw_transcript)
+    exp_type, exp_side, _, _ = extract_location_from_text(exp_primary)
+    hyp_type, hyp_side, _, _ = extract_location_from_text(hyp_primary)
     if exp_type.value == "unknown" and exp_side.value == "unknown":
         location_match: Optional[bool] = None
+        lane_match: Optional[bool] = None
     else:
         location_match = (exp_type == hyp_type) and (exp_side == hyp_side)
+        lane_match = (
+            (exp_type == hyp_type and exp_side == hyp_side)
+            if exp_type.value == "lane"
+            else None
+        )
 
-    return card_match, location_match
+    exp_action = _parse_single_clause(exp_primary).action if exp_primary.strip() else None
+    hyp_action = _parse_single_clause(hyp_primary).action if hyp_primary.strip() else None
+    action_match: Optional[bool] = (
+        (exp_action == hyp_action) if exp_action is not None else None
+    )
+
+    return card_match, lane_match, location_match, action_match
 
 
 def save_benchmark_sample(
@@ -248,9 +268,10 @@ class SpeechBenchmarkService:
         expected_norm = normalize_for_scoring(expected_transcript)
         wer = compute_wer(expected_transcript, raw_transcript) if expected_norm else None
         exact_match = (normalized == expected_norm) if expected_norm else None
-        card_match, location_match = _evaluate_gaming_accuracy(
+        card_match, lane_match, location_match, action_match = _evaluate_gaming_accuracy(
             expected_transcript, raw_transcript
         )
+        confidence = getattr(recognizer, "last_confidence", None)
 
         return EngineBenchmarkResult(
             engine=recognizer.engine_name,
@@ -260,7 +281,10 @@ class SpeechBenchmarkService:
             wer=wer,
             exact_match=exact_match,
             card_match=card_match,
+            lane_match=lane_match,
             location_match=location_match,
+            action_match=action_match,
+            confidence=confidence,
             latency_ms=elapsed_ms,
             model_load_ms=load_ms,
             device=device,

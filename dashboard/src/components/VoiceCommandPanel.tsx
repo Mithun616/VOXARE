@@ -253,8 +253,14 @@ export function VoiceCommandPanel({
                     <div className="vx-bench-metrics">
                       <span>Latency: {item.latency_ms.toFixed(0)} ms</span>
                       {item.wer !== null && <span>WER: {(item.wer * 100).toFixed(1)}%</span>}
-                      {item.exact_match !== null && (
-                        <span>Exact: {item.exact_match ? "Yes" : "No"}</span>
+                      {item.card_match !== null && (
+                        <span>Card: {item.card_match ? "OK" : "Miss"}</span>
+                      )}
+                      {item.lane_match !== null && (
+                        <span>Lane: {item.lane_match ? "OK" : "Miss"}</span>
+                      )}
+                      {item.confidence !== null && (
+                        <span>Conf: {Math.round(item.confidence * 100)}%</span>
                       )}
                     </div>
                   </>

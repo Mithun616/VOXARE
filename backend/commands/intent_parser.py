@@ -61,6 +61,11 @@ DEPLOYMENT_VERBS: Tuple[str, ...] = (
     "cast",
 )
 
+_FILLER_PATTERN = re.compile(
+    r"\b(?:um+|uh+|ah+|er+|hmm+|please|okay|ok|hey\s+voxare|voxare|just)\b",
+    flags=re.IGNORECASE,
+)
+
 # Conservative phrase-level phonetic confusions observed or expected in gaming STT.
 # Tuple format: (pattern, replacement, reason)
 _SAFE_CORRECTION_RULES: List[Tuple[str, str, str]] = [
@@ -90,6 +95,16 @@ _SAFE_CORRECTION_RULES: List[Tuple[str, str, str]] = [
         "Homophone confusion between 'write' and 'right' before 'bridge'.",
     ),
     (
+        r"\blift lane\b",
+        "left lane",
+        "Phonetic confusion between 'lift' and 'left' before 'lane'.",
+    ),
+    (
+        r"\bwrite lane\b",
+        "right lane",
+        "Homophone confusion between 'write' and 'right' before 'lane'.",
+    ),
+    (
         r"\bfire ball\b",
         "fireball",
         "Joined two-word spell name 'fire ball' into 'fireball'.",
@@ -110,9 +125,52 @@ _SAFE_CORRECTION_RULES: List[Tuple[str, str, str]] = [
         "Phonetic confusion for card name 'Valkyrie'.",
     ),
     (
+        r"\b(?:wall|val) carry\b",
+        "valkyrie",
+        "Accent/phonetic confusion for card name 'Valkyrie'.",
+    ),
+    (
         r"\bvalkyri\b",
         "valkyrie",
         "Normalized truncated spelling of 'Valkyrie'.",
+    ),
+    (
+        r"\bhog writer\b",
+        "hog rider",
+        "Phonetic confusion between 'writer' and 'rider' in 'Hog Rider'.",
+    ),
+    (
+        r"\bhard rider\b",
+        "hog rider",
+        "Phonetic confusion between 'hard' and 'hog' in 'Hog Rider'.",
+    ),
+    (
+        r"\b(play|deploy|drop|place|use|put|send)\s+night\b",
+        r"\1 knight",
+        "Homophone 'night' following deployment verb likely refers to 'Knight'.",
+    ),
+]
+
+_AMBIGUOUS_TOKEN_PATTERNS: List[Tuple[str, str, str]] = [
+    (
+        r"\bblood\b",
+        "bridge (unconfirmed)",
+        "Standalone 'blood' has no side context; refusing automatic replacement.",
+    ),
+    (
+        r"\bgoblin\b(?!\s+(?:barrel|hut)\b)",
+        "Goblin Barrel / Goblin Hut / Goblins",
+        "Ambiguous 'goblin' could match multiple cards; refusing automatic selection.",
+    ),
+    (
+        r"\bskeleton\b(?!\s+army\b)",
+        "Skeleton Army (unconfirmed)",
+        "Incomplete card phrase 'skeleton'; confirmation required.",
+    ),
+    (
+        r"\bball\b",
+        "Fireball (unconfirmed)",
+        "Ambiguous fragment 'ball' without 'fire'; refusing automatic card replacement.",
     ),
 ]
 
@@ -132,37 +190,47 @@ def _normalize_whitespace(text: str) -> str:
     return re.sub(r"\s+", " ", text.strip())
 
 
+def _strip_filler_words(text: str) -> str:
+    """Remove conversational filler words from the working parse copy only."""
+    cleaned = _FILLER_PATTERN.sub(" ", text)
+    return _normalize_whitespace(cleaned)
+
+
 def apply_safe_transcript_corrections(
     original_transcript: str,
 ) -> Tuple[str, List[TranscriptCorrection]]:
     """Propose conservative corrections without mutating the original transcript."""
-    working = _normalize_whitespace(original_transcript).lower()
+    working = _strip_filler_words(_normalize_whitespace(original_transcript).lower())
     corrections: List[TranscriptCorrection] = []
 
     for pattern, replacement, reason in _SAFE_CORRECTION_RULES:
         match = re.search(pattern, working, flags=re.IGNORECASE)
         if match:
             original_phrase = match.group(0)
+            resolved_phrase = match.expand(replacement)
             working = re.sub(pattern, replacement, working, flags=re.IGNORECASE)
             corrections.append(
                 TranscriptCorrection(
                     original_phrase=original_phrase,
-                    proposed_phrase=replacement,
+                    proposed_phrase=resolved_phrase,
                     reason=reason,
                     ambiguous=False,
                 )
             )
 
     # Detect inherently ambiguous terms that must NOT be auto-replaced.
-    if re.search(r"\bblood\b", working) and not corrections:
-        corrections.append(
-            TranscriptCorrection(
-                original_phrase="blood",
-                proposed_phrase="bridge (unconfirmed)",
-                reason="Standalone 'blood' has no side context; refusing automatic replacement.",
-                ambiguous=True,
-            )
-        )
+    if not corrections:
+        for pattern, proposed_hint, reason in _AMBIGUOUS_TOKEN_PATTERNS:
+            match = re.search(pattern, working, flags=re.IGNORECASE)
+            if match:
+                corrections.append(
+                    TranscriptCorrection(
+                        original_phrase=match.group(0),
+                        proposed_phrase=proposed_hint,
+                        reason=reason,
+                        ambiguous=True,
+                    )
+                )
 
     return _normalize_whitespace(working), corrections
 
@@ -273,7 +341,11 @@ def _parse_single_clause(clause: str) -> ParsedAction:
     )
 
 
-def parse_gaming_command(transcript: str) -> CommandParseResponse:
+def parse_gaming_command(
+    transcript: str,
+    asr_confidence: Optional[float] = None,
+    min_confidence: float = 0.65,
+) -> CommandParseResponse:
     """Parse an English voice transcript into structured Clash Royale commands."""
     original = transcript.strip()
     if not original:
@@ -282,7 +354,9 @@ def parse_gaming_command(transcript: str) -> CommandParseResponse:
             proposed_transcript=None,
             actions=[],
             corrections=[],
+            asr_confidence=asr_confidence,
             confirmation_required=True,
+            executable=False,
             status=ParsingStatus.UNRECOGNIZED,
             message="Empty transcript; no command to parse.",
         )
@@ -300,7 +374,9 @@ def parse_gaming_command(transcript: str) -> CommandParseResponse:
             proposed_transcript=proposed_transcript,
             actions=actions,
             corrections=corrections,
+            asr_confidence=asr_confidence,
             confirmation_required=True,
+            executable=False,
             status=ParsingStatus.UNRECOGNIZED,
             message="Could not identify a valid gaming command in the transcript.",
         )
@@ -324,11 +400,13 @@ def parse_gaming_command(transcript: str) -> CommandParseResponse:
             proposed_transcript=proposed_transcript,
             actions=actions,
             corrections=corrections,
+            asr_confidence=asr_confidence,
             confirmation_required=True,
+            executable=False,
             status=ParsingStatus.AMBIGUOUS,
             message=(
                 "Command has missing or ambiguous card/location details; "
-                "manual confirmation is required before acting."
+                "clarification is required before acting."
             ),
         )
 
@@ -338,11 +416,31 @@ def parse_gaming_command(transcript: str) -> CommandParseResponse:
             proposed_transcript=proposed_transcript,
             actions=actions,
             corrections=corrections,
+            asr_confidence=asr_confidence,
             confirmation_required=True,
+            executable=False,
             status=ParsingStatus.NEEDS_CONFIRMATION,
             message=(
                 "Proposed transcript correction applied for preview; "
-                "confirm before executing any action."
+                "confirm before accepting command."
+            ),
+        )
+
+    low_asr_conf = asr_confidence is not None and asr_confidence < min_confidence
+    low_action_conf = any(action.confidence < min_confidence for action in actions)
+    if low_asr_conf or low_action_conf:
+        return CommandParseResponse(
+            original_transcript=original,
+            proposed_transcript=None,
+            actions=actions,
+            corrections=[],
+            asr_confidence=asr_confidence,
+            confirmation_required=True,
+            executable=False,
+            status=ParsingStatus.NEEDS_CONFIRMATION,
+            message=(
+                f"Recognition confidence below threshold ({min_confidence:.2f}); "
+                "please confirm or repeat the command."
             ),
         )
 
@@ -351,7 +449,9 @@ def parse_gaming_command(transcript: str) -> CommandParseResponse:
         proposed_transcript=None,
         actions=actions,
         corrections=[],
+        asr_confidence=asr_confidence,
         confirmation_required=False,
+        executable=True,
         status=ParsingStatus.PARSED,
         message=f"Parsed {len(actions)} structured gaming command(s).",
     )

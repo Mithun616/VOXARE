@@ -95,11 +95,13 @@ class SpeechTranscriptionService:
             )
 
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        confidence = getattr(self._recognizer, "last_confidence", None)
         if not transcript:
             return TranscriptionResponse(
                 status=TranscriptionStatus.NO_SPEECH_DETECTED,
                 text="",
                 engine=engine,
+                confidence=confidence,
                 duration_ms=elapsed_ms,
                 audio_duration_seconds=audio_duration,
                 message="No recognizable speech was detected in the recording.",
@@ -109,6 +111,7 @@ class SpeechTranscriptionService:
             status=TranscriptionStatus.SUCCESS,
             text=transcript,
             engine=engine,
+            confidence=confidence,
             duration_ms=elapsed_ms,
             audio_duration_seconds=audio_duration,
             message="Transcription completed locally.",
