@@ -2091,4 +2091,32 @@ describe("VOXARE Companion Dashboard", () => {
     });
     expect(screen.queryByText(/^--$/)).not.toBeInTheDocument();
   });
+
+  it("Demo Mode preloads sample screenshot and command without auto-running detection or execution", async () => {
+    const calledUrls: string[] = [];
+    const baseFetch = createMockFetch({ arenaElixir: 8 });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        calledUrls.push(String(input));
+        return baseFetch(input);
+      })
+    );
+
+    render(<App />);
+    const presetBtn = await screen.findByRole("button", { name: /Demo A: Locate Mortar/i });
+    fireEvent.click(presetBtn);
+
+    expect(screen.getByLabelText(/Or Load Reference Sample/i)).toHaveValue(
+      "/samples/game_screen_02.png"
+    );
+    expect(screen.getByLabelText(/Finalized Voice \/ Text Command for Context Fusion/i)).toHaveValue(
+      "Where is Mortar?"
+    );
+
+    // Must never auto-trigger detection, fusion, or Mock Arena execution
+    expect(calledUrls.filter((u) => u.includes("/api/vision/detect-cards"))).toHaveLength(0);
+    expect(calledUrls.filter((u) => u.endsWith("/api/fusion/analyze"))).toHaveLength(0);
+    expect(calledUrls.filter((u) => u.endsWith("/api/pipeline/execute"))).toHaveLength(0);
+  });
 });

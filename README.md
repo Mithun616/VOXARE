@@ -83,22 +83,21 @@ flowchart LR
 
 ---
 
-## 7. Requirement-to-Implementation Traceability
+## 7. Honest Status Matrix (Implemented / Tested / Demonstrated / Planned)
 
-Explicit capabilities derived from **PS-AI-01 (Voice-to-Action Clash Royale Controller)** and **inferred companion engineering requirements** (labeled explicitly below):
+> [!IMPORTANT]
+> **Live screen monitoring and real-game control are NOT implemented.** Real Clash Royale stays strictly advisory-only (`ExecutionMode.ADVISORY_ONLY`); there is no ADB, PyAutoGUI, memory hook, or live screen capture anywhere in the repository.  
+> **Offline test-set metrics do NOT prove real-world accuracy:** the YOLO11s ONNX model (`155` classes) was trained on isolated card artwork (`models/yolo/best.onnx`, `/content/clash_royale_dataset/data.yaml`) rather than full `720x1600` arena frames, and speech WER numbers (`Evaluation` scripts) either evaluate 12 synthetic SAPI clips or report `"not measured"` when no live human recordings exist. See [`docs/VISION_LIMITATIONS.md`](docs/VISION_LIMITATIONS.md) and [`docs/DEMO.md`](docs/DEMO.md).
 
-| Capability / Requirement | Origin | VOXARE Implementation | Exact Source File(s) | Verification Method | Status |
-| --- | --- | --- | --- | --- | --- |
-| Live microphone voice capture & Web Speech biasing | PS-AI-01 core | Web Audio API recorder (RMS/peak/clipping + 16 kHz PCM WAV) & feature-detected `processLocally` + `SpeechRecognition.phrases` | `dashboard/src/utils/audioRecorder.ts`, `dashboard/src/utils/webSpeechRecognizer.ts`, `dashboard/src/utils/clashVocabulary.ts` | Unit tests for WAV decoding, biasing modes, language-pack checks & error mapping (`webSpeechRecognizer.test.ts`, `App.test.tsx`) | **Implemented** (human mic field benchmark not yet collected) |
-| Offline speech-to-text transcription | PS-AI-01 core | Lazy-loaded `VoskSpeechRecognizer` & `FasterWhisperRecognizer` | `backend/speech/vosk_recognizer.py`, `backend/speech/faster_whisper_recognizer.py`, `backend/speech/service.py` | Mocked/stubbed API tests (`test_speech.py`) + 12-prompt synthetic TTS benchmark | **Implemented** |
-| Gaming vocabulary & command intent extraction | PS-AI-01 core | 27 card aliases, deploy/save-elixir actions, side/type target parser, multi-clause split | `backend/commands/intent_parser.py`, `backend/models/commands.py` | `test_commands.py`, `test_speech_accuracy.py`, `test_parser_properties.py` | **Implemented** |
-| Confidence-aware gating & ambiguity confirmation | Inferred safety requirement | `min_confidence=0.65`, conservative phrase repairs, explicit `confirmation_required` | `backend/commands/intent_parser.py`, `dashboard/src/components/CommandValidationPanel.tsx` | `test_speech_accuracy.py`, `test_engine_and_simulation.py` | **Implemented** |
-| Arena / HUD visual understanding | Inferred context requirement | Dimension validation, Stage 2 river/HUD/pillar bounds, calibrated elixir track & 4 card slots | `backend/vision/screenshot_loader.py`, `backend/vision/battlefield_analyzer.py`, `backend/vision/hud_analyzer.py` | `test_screenshot_loader.py`, `test_battlefield_analyzer.py`, `test_hud_analyzer.py` | **Partial** (tower states use manual refs; card identities return `None`) |
-| Card icon recognition from live screen | Inferred vision extension | Card slot rectangles and variance confidence extracted; `recognized_card` intentionally unset | `backend/vision/hud_analyzer.py` (`card_identification_supported=False`) | Verified in `test_hud_analyzer.py` (`recognized_card is None`) | **Planned** |
-| Deterministic AI strategic validation | PS-AI-01 core | Stale state check (`max_age_ms`), `CARD_CATALOG`, tower legality, ordered queue revalidation | `backend/engine/decision_engine.py`, `backend/models/engine.py` | `test_engine_and_simulation.py` | **Implemented** |
-| Safe command execution (Mock Arena vs Real Game) | Inferred safety policy | `SafeExecutionRouter` isolates state changes to `MockArena`; `ADVISORY_ONLY` never executes | `backend/simulation/mock_arena.py`, `backend/simulation/execution_router.py` | `test_mock_arena_and_safe_execution_router_isolation` | **Implemented** |
-| Companion dashboard & mode switching | Inferred UI requirement | 360–420px React UI with `Mock Arena` / `Advisory Only` toggle and overlays | `dashboard/src/App.tsx`, `dashboard/src/components/` | `npm test` (`App.test.tsx`), `npm run lint`, `npm run build` | **Implemented** |
-| Real-time screen capture / external game hook | Out-of-scope / Prohibited for unauthorized control | Intentionally absent (no ADB, PyAutoGUI, or OS automation) | N/A | Audited repository tree (`git ls-files`) | **Planned / Read-Only By Policy** |
+| Area | Capability | Exact File(s) | Status | Verification / Caveats |
+| --- | --- | --- | --- | --- |
+| **Voice Input** | Browser Web Speech API (`en-US` default + calm `en-IN` pack fallback + always-visible typed command fallback + interim blocking) | `dashboard/src/utils/webSpeechRecognizer.ts`, `dashboard/src/components/VoiceCommandPanel.tsx` | **Implemented & Tested** | `webSpeechRecognizer.test.ts` + `App.test.tsx`; real human microphone WER awaits local recordings (`scripts/eval_speech.py` -> `"not measured"`) |
+| **Offline Speech** | Lazy-loaded `Vosk` + `Faster-Whisper` (`/api/speech/transcribe`, `/benchmark`) | `backend/speech/vosk_recognizer.py`, `faster_whisper_recognizer.py` | **Implemented & Tested** | Mocked/stubbed API tests in `pytest`; only requested explicitly |
+| **Command Parser & Suggestions** | Deterministic intent parsing, card-name suggestion layer (`"Did you mean ...?"` on `"mortor"`, `"more tar"`, `"gaint"`, etc.), never auto-executing | `backend/commands/intent_parser.py` | **Implemented & Tested** | Verified in `test_commands.py`, `test_speech_accuracy.py`, Hypothesis `test_parser_properties.py` |
+| **YOLO11s Vision** | Local ONNX Runtime `640x640` detector (`best.onnx`, 155 classes, `CPUExecutionProvider`) | `backend/vision/yolo_detector.py` | **Implemented, Tested & Demonstrated** | Verified in `test_yolo_vision.py` (including synthetic box roundtrip). Domain-gap limitations on full screenshots documented in `docs/VISION_LIMITATIONS.md` |
+| **Voice + Vision Fusion** | Grounded queries/deployments, 4 separate status cards (`Speech`, `Object Detection`, `Context Match`, `Validation`), `<0.45` `uncertain` overlay/badge | `backend/fusion/context_fusion.py`, `dashboard/src/components/VisionPanel.tsx` | **Implemented, Tested & Demonstrated** | `test_context_fusion.py`, `scripts/eval_fusion.py` (`10/10` structured checks), live Vite browser check at `1366x768` & `1920x1080` |
+| **Mock Arena Isolation** | In-memory elixir/hand/tower simulation executed **only** inside `MockArena` after explicit confirmation | `backend/simulation/mock_arena.py`, `execution_router.py` | **Implemented & Tested** | `test_engine_and_simulation.py` |
+| **Live Screen Monitoring / Real-Game Control** | Continuous screen capture or automated taps in live Clash Royale | *(Intentionally absent)* | **Planned / Out-of-Scope by Policy** | Permanently disabled/absent; header permanently shows `Advisory-only — real game is never controlled` |
 
 ---
 
@@ -324,11 +323,11 @@ Detailed checklist in [`docs/ACCESSIBILITY.md`](docs/ACCESSIBILITY.md):
 
 ## 19. Known Limitations
 
-1. **Synthetic Speech Benchmark Only:** Accuracy figures reflect 12 clean Windows SAPI utterances, not noisy match audio, accented speakers, or varied microphones.
-2. **Card Artwork Classification Absent:** `hud_analyzer.py` locates 4 card-slot bounding rectangles and estimates bar elixir (`0..10`), while `recognized_card` stays `None` (`card_identification_supported=False`).
+1. **Synthetic Speech Benchmark Only:** Accuracy figures reflect 12 clean Windows SAPI utterances, not noisy match audio, accented speakers, or varied microphones (`scripts/eval_speech.py` reports `"not measured"` until real recordings are collected).
+2. **YOLO11s Dataset-Domain Gap (`docs/VISION_LIMITATIONS.md`):** The local ONNX model (`155` classes) was trained on card artwork rather than full `720x1600` gameplay screenshots, and test-set metrics (`6` test images / isolated card crops) do **not** prove real-world accuracy.
 3. **Manual Tower References in Battlefield Overlay:** `battlefield_analyzer.py` estimates river/HUD/arena boundaries while tower positions and destruction states remain manual reference annotations.
 4. **CPU Inference Latency:** Without `cublas64_12.dll` available in local `ctranslate2`, Faster-Whisper falls back to CPU `int8` (~`1.87s` mean latency per utterance).
-5. **No Live Screen Capture:** Screenshot/HUD analysis operates on user-supplied or API-uploaded PNG/JPEG images rather than real-time video capture.
+5. **Live Monitoring NOT Implemented:** Real-time continuous screen capture / live match monitoring and live-game input injection are **NOT implemented** (`Advisory-only — real game is never controlled`).
 
 ---
 

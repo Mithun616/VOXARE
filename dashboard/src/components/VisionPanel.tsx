@@ -1,4 +1,44 @@
 import { useEffect, useRef, useState } from "react";
+
+interface DemoPreset {
+  id: string;
+  label: string;
+  samplePath: string;
+  command: string;
+}
+
+const DEMO_PRESETS: readonly DemoPreset[] = [
+  {
+    id: "demo-a",
+    label: "Demo A: Locate Mortar (Sample 02)",
+    samplePath: "/samples/game_screen_02.png",
+    command: "Where is Mortar?",
+  },
+  {
+    id: "demo-b",
+    label: "Demo B: Absent Card (Sample 02)",
+    samplePath: "/samples/game_screen_02.png",
+    command: "Where is Hog Rider?",
+  },
+  {
+    id: "demo-c",
+    label: "Demo C: Ambiguous Goblin (Sample 02)",
+    samplePath: "/samples/game_screen_02.png",
+    command: "Play goblin at left bridge",
+  },
+  {
+    id: "demo-d",
+    label: "Demo D: Play Giant (Sample 02)",
+    samplePath: "/samples/game_screen_02.png",
+    command: "Play Giant at left bridge",
+  },
+  {
+    id: "demo-e",
+    label: "Demo E: Empty Frame (Sample 01)",
+    samplePath: "/samples/game_screen_01.png",
+    command: "Where is Mortar?",
+  },
+];
 import type {
   BackendStatus,
   CardDetectionResponse,
@@ -126,6 +166,17 @@ export function VisionPanel({
     setFusionConfirmed(false);
     setMockOutcomeNote(null);
     setErrorMsg(null);
+  };
+
+  const handleLoadDemoPreset = (preset: DemoPreset) => {
+    if (isDetecting || fusionListening) return;
+    handleSelectSample(preset.samplePath);
+    setFusionTranscript(preset.command);
+    setFusionSpeechConf(null);
+    setFusionAnnouncement(
+      `Loaded ${preset.label}. Click Run Detection or Analyze Voice + Vision Context to step through manually.`
+    );
+    onLogEvent(`Demo Mode preloaded: ${preset.label} (no auto-execution).`);
   };
 
   const resolveImageUpload = async (): Promise<{ blob: Blob; filename: string }> => {
@@ -402,6 +453,23 @@ export function VisionPanel({
       </div>
 
       <div className="vx-vision-controls-card">
+        <div className="vx-demo-bar" role="region" aria-label="Demo mode presets">
+          <span className="vx-field-label">Demo Mode (Preloads sample + command; click each step manually)</span>
+          <div className="vx-demo-presets-row">
+            {DEMO_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className="vx-inline-action-btn"
+                onClick={() => handleLoadDemoPreset(preset)}
+                disabled={isDetecting || fusionListening}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <span className="vx-step-tag">Step 1 · Choose or Upload Screenshot</span>
         <div className="vx-vision-control-row">
           <div className="vx-vision-field">
