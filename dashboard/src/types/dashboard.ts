@@ -373,6 +373,13 @@ export interface ClickLogEntry {
   command_transcript: string;
 }
 
+export interface CoordRegion {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface GameStateResponse {
   running: boolean;
   target_url: string;
@@ -386,6 +393,7 @@ export interface GameStateResponse {
   elixir_approximate: number | null;
   elixir_is_approximate: boolean;
   hand_slots: HandSlotSuggestion[];
+  region_boxes?: Record<string, CoordRegion>;
   whitelisted_regions: string[];
   capture_ms: number | null;
   vision_ms: number | null;

@@ -341,9 +341,10 @@ Detailed checklist in [`docs/ACCESSIBILITY.md`](docs/ACCESSIBILITY.md):
 
 ---
 
-## 21. Final Project Scope & Disclaimer
+## 21. Final Project Scope, Fair-Play Policy & Disclaimer
 
 VOXARE is an academic/hackathon research prototype built for **PS-AI-01 (Voice-to-Action Clash Royale Controller)** and evaluation readiness.
 - **No Claim of Guaranteed Evaluation Score:** Documentation and traceability tables are factual evidence summaries and do not imply or guarantee any automated or human grading score.
-- **No Game Terms Violation:** Live Clash Royale gameplay is never automated; executable commands are restricted solely to VOXARE's isolated in-memory **Mock Arena**.
+- **Real Clash Royale Untouched:** Official Supercell Clash Royale is never automated or hooked; simulated execution stays inside VOXARE's in-memory **Mock Arena**.
+- **WebRoyale Browser Fan-Game Fair-Play Policy:** Optional Playwright integration targeting `https://webroyale.dev/` (`backend/game/webroyale_controller.py`) is strictly for **accessibility-style one-command-one-action control on a throwaway account against the Training Camp / training bot only** (never ladder or human opponents — WebRoyale matches real players first and switches to a training bot after ~1 minute, so the UI requires explicit confirmation that the opponent is the training bot before enabling `REAL_CONTROL_ENABLED`, which defaults to `false` with an always-visible Kill Switch, rate limit, click log, and zero loops or macros).
 - **Licensing Notice:** No `LICENSE` file is bundled yet so all Team Zyclops contributors may review and select license terms collaboratively ([`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)).

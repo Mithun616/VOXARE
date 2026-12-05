@@ -428,69 +428,114 @@ class WebRoyaleController:
             )
         return suggestions
 
+    def _analyze_frame_sync(
+        self,
+        png: bytes,
+        coords: WebRoyaleCoordsConfig,
+        deck: Dict[str, str],
+    ) -> tuple[
+        Optional[np.ndarray],
+        Optional[int],
+        Optional[int],
+        Optional[float],
+        list[Any],
+        Optional[float],
+        bool,
+        str,
+        List[HandSlotSuggestion],
+        str,
+    ]:
+        arr = np.frombuffer(png, dtype=np.uint8)
+        frame_bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        img_h, img_w = frame_bgr.shape[:2] if frame_bgr is not None else (None, None)
+        elixir = measure_elixir_from_frame(frame_bgr, coords.elixir_bar)
+
+        detections: list[Any] = []
+        vision_ms: Optional[float] = None
+        yolo_status = self._yolo.get_status()
+        if frame_bgr is not None and yolo_status.available:
+            det_res = self._yolo.detect_bgr(frame_bgr)
+            detections = det_res.detections
+            vision_ms = det_res.inference_ms
+
+        hand_slots = self._evaluate_hand_slots(frame_bgr, coords, deck)
+        frame_b64 = base64.b64encode(png).decode("ascii")
+        return (
+            frame_bgr,
+            img_w,
+            img_h,
+            elixir,
+            detections,
+            vision_ms,
+            yolo_status.available,
+            yolo_status.message,
+            hand_slots,
+            frame_b64,
+        )
+
     async def capture_and_analyze(self) -> GameStateResponse:
-        """Capture latest frame, run YOLO detection, read approximate elixir, and check hand slots."""
+        """Capture latest frame, offload CV/YOLO analysis to worker thread, and return live state."""
+        coords = self._load_coords()
+        deck = self._load_deck()
+
         async with self._lock:
-            coords = self._load_coords()
-            deck = self._load_deck()
             if self._session is None:
                 return self._build_state_unlocked(
                     coords=coords,
                     deck=deck,
                     message="Live game browser is stopped. Click Start Live Browser to stream frames.",
                 )
-
             t0 = time.perf_counter()
-            png = await self._session.screenshot_png()
+            png = bytes(await self._session.screenshot_png())
             t1 = time.perf_counter()
 
-            arr = np.frombuffer(png, dtype=np.uint8)
-            frame_bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-            self._last_frame_png = png
-            self._last_frame_bgr = frame_bgr
+        (
+            frame_bgr,
+            img_w,
+            img_h,
+            elixir,
+            detections,
+            vision_ms,
+            yolo_ok,
+            yolo_msg,
+            hand_slots,
+            frame_b64,
+        ) = await asyncio.to_thread(self._analyze_frame_sync, png, coords, deck)
 
-            img_h, img_w = frame_bgr.shape[:2] if frame_bgr is not None else (None, None)
-            elixir = measure_elixir_from_frame(frame_bgr, coords.elixir_bar)
-            self._last_elixir_approx = elixir
+        self._last_frame_png = png
+        self._last_frame_bgr = frame_bgr
+        self._last_elixir_approx = elixir
+        self._last_hand_slots = hand_slots
+        t2 = time.perf_counter()
 
-            detections = []
-            vision_ms: Optional[float] = None
-            yolo_status = self._yolo.get_status()
-            if frame_bgr is not None and yolo_status.available:
-                det_res = self._yolo.detect_bgr(frame_bgr)
-                detections = det_res.detections
-                vision_ms = det_res.inference_ms
-
-            hand_slots = self._evaluate_hand_slots(frame_bgr, coords, deck)
-            self._last_hand_slots = hand_slots
-            t2 = time.perf_counter()
-
-            return GameStateResponse(
-                running=True,
-                target_url=coords.target_url,
-                control_enabled=self._control_enabled,
-                calibrated=coords.calibrated,
-                image_width=img_w,
-                image_height=img_h,
-                frame_b64=base64.b64encode(png).decode("ascii"),
-                detections=detections,
-                elixir_approximate=elixir,
-                elixir_is_approximate=True,
-                hand_slots=hand_slots,
-                whitelisted_regions=sorted(WHITELISTED_GAME_REGIONS),
-                capture_ms=round((t1 - t0) * 1000.0, 2),
-                vision_ms=vision_ms,
-                total_ms=round((t2 - t0) * 1000.0, 2),
-                click_log=list(self._click_log),
-                message=(
-                    f"Streaming live frame ({img_w}x{img_h}); "
-                    + (
-                        f"detected {len(detections)} object(s)."
-                        if yolo_status.available
-                        else f"YOLO unavailable ({yolo_status.message})."
-                    )
-                ),
-            )
+        region_boxes = {k: v for k, v in coords.regions.items() if v is not None}
+        return GameStateResponse(
+            running=True,
+            target_url=coords.target_url,
+            control_enabled=self._control_enabled,
+            calibrated=coords.calibrated,
+            image_width=img_w,
+            image_height=img_h,
+            frame_b64=frame_b64,
+            detections=detections,
+            elixir_approximate=elixir,
+            elixir_is_approximate=True,
+            hand_slots=hand_slots,
+            region_boxes=region_boxes,
+            whitelisted_regions=sorted(WHITELISTED_GAME_REGIONS),
+            capture_ms=round((t1 - t0) * 1000.0, 2),
+            vision_ms=vision_ms,
+            total_ms=round((t2 - t0) * 1000.0, 2),
+            click_log=list(self._click_log),
+            message=(
+                f"Streaming live frame ({img_w}x{img_h}); "
+                + (
+                    f"detected {len(detections)} object(s)."
+                    if yolo_ok
+                    else f"YOLO unavailable ({yolo_msg})."
+                )
+            ),
+        )
 
     def get_status_snapshot(self) -> GameStateResponse:
         """Return current non-blocking status without capturing a new frame."""
@@ -517,6 +562,7 @@ class WebRoyaleController:
             )
             for s in HAND_SLOTS
         ]
+        region_boxes = {k: v for k, v in coords.regions.items() if v is not None}
         return GameStateResponse(
             running=self._session is not None,
             target_url=coords.target_url,
@@ -525,6 +571,7 @@ class WebRoyaleController:
             elixir_approximate=self._last_elixir_approx,
             elixir_is_approximate=True,
             hand_slots=slots,
+            region_boxes=region_boxes,
             whitelisted_regions=sorted(WHITELISTED_GAME_REGIONS),
             click_log=list(self._click_log),
             message=message,

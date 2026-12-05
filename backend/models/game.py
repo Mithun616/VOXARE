@@ -72,6 +72,7 @@ class GameStateResponse(BaseModel):
     elixir_approximate: Optional[float] = Field(default=None, ge=0.0, le=10.0)
     elixir_is_approximate: bool = True
     hand_slots: List[HandSlotSuggestion] = Field(default_factory=list)
+    region_boxes: Dict[str, CoordRegion] = Field(default_factory=dict)
     whitelisted_regions: List[str] = Field(default_factory=list)
     capture_ms: Optional[float] = None
     vision_ms: Optional[float] = None

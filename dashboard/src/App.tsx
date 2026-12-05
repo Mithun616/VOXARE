@@ -206,7 +206,7 @@ export function App() {
     async (logResult = false) => {
       const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
       const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 3000);
+      const timeoutId = window.setTimeout(() => controller.abort(), 8000);
 
       try {
         const res = await fetch(`${apiBase}/health`, {
@@ -1151,7 +1151,7 @@ export function App() {
             />
           </main>
         ) : (
-          <main id="vx-main" className="vx-benchmark-workspace">
+          <main id="vx-main" className="vx-vision-workspace">
             <VisionPanel
               backendStatus={backendStatus}
               visionStatus={visionStatus}

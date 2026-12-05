@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { scaleBoxToDisplayed } from "../components/LiveGamePanel";
 import * as audioRecorder from "../utils/audioRecorder";
 
 function createMockFetch(options?: {
@@ -1517,18 +1518,20 @@ describe("VOXARE Companion Dashboard", () => {
     vi.stubGlobal("fetch", mockFetch);
 
     render(<App />);
+    fireEvent.click(screen.getByText(/Static Screenshot Detection & Demo Presets/i));
 
     const uploadInput = await screen.findByLabelText(/Upload Clash Royale Screenshot/i);
     const file = new File([new Uint8Array(64)], "screen.png", { type: "image/png" });
     fireEvent.change(uploadInput, { target: { files: [file] } });
 
     // Start speaking in Vision panel: interim stays display-only and NEVER triggers /api/fusion/analyze
-    fireEvent.click(screen.getAllByRole("button", { name: /Speak \(en-US\)/i })[0]);
+    const staticSection = uploadInput.closest("details")!;
+    fireEvent.click(within(staticSection).getByRole("button", { name: /Speak \(en-US\)/i }));
     fusionRecRef.current?.onresult?.({
       resultIndex: 0,
       results: [{ isFinal: false, 0: { transcript: "play giant" } }],
     });
-    expect(await screen.findByText(/Interim \(not parsed\): “play giant”/i)).toBeInTheDocument();
+    expect(await within(staticSection).findByText(/Interim \(not parsed\): “play giant”/i)).toBeInTheDocument();
     expect(calledUrls.filter((u) => u.endsWith("/api/fusion/analyze"))).toHaveLength(0);
 
     // Finalize speech -> fuses context automatically WITHOUT auto-executing Mock Arena
@@ -1536,7 +1539,7 @@ describe("VOXARE Companion Dashboard", () => {
       resultIndex: 0,
       results: [{ isFinal: true, 0: { transcript: "Play Giant at left bridge", confidence: 0.9 } }],
     });
-    fireEvent.click(screen.getByRole("button", { name: /Stop Speaking/i }));
+    fireEvent.click(within(staticSection).getByRole("button", { name: /Stop Speaking/i }));
 
     const fusionSection = await screen.findByRole("region", {
       name: /Voice and Vision Context Fusion Result/i,
@@ -2145,7 +2148,17 @@ describe("VOXARE Companion Dashboard", () => {
     expect(calledUrls.filter((u) => u.endsWith("/api/pipeline/execute"))).toHaveLength(0);
   });
 
-  it("renders Live Game panel distinct states (loading, missing 404, unreachable, zero detections, detections), interim block, and kill switch", async () => {
+  it("scales YOLO and hand-slot overlay boxes proportionally for object-fit contain containers", () => {
+    // 1280x800 inside 880x640 -> scale = min(880/1280, 640/800) = 0.6875 -> rendered 880x550, offsetY = 45
+    const r1 = scaleBoxToDisplayed({ x1: 160, y1: 80, x2: 320, y2: 240 }, 1280, 800, 880, 640);
+    expect(r1).toEqual({ left: 110, top: 100, width: 110, height: 110 });
+
+    // Exact half scale 640x400 -> offset 0,0, scale 0.5
+    const r2 = scaleBoxToDisplayed({ x1: 200, y1: 100, x2: 400, y2: 300 }, 1280, 800, 640, 400);
+    expect(r2).toEqual({ left: 100, top: 50, width: 100, height: 100 });
+  });
+
+  it("renders Live Game distinct states (missing 404, connecting, live zero/dets, WS disconnected Reconnect, opponent checkbox, fullscreen, interim block, kill switch)", async () => {
     interface FakeLiveRec {
       lang: string;
       onresult: ((e: unknown) => void) | null;
@@ -2171,14 +2184,33 @@ describe("VOXARE Companion Dashboard", () => {
       abort() {}
     }
     vi.stubGlobal("SpeechRecognition", LiveGameSpeechRec);
-    // Force clean HTTP polling fallback in jsdom test rather than real WebSocket
-    vi.stubGlobal("WebSocket", undefined);
+
+    interface MockWsHandle {
+      onopen: (() => void) | null;
+      onmessage: ((e: { data: string }) => void) | null;
+      onerror: (() => void) | null;
+      onclose: (() => void) | null;
+      close: () => void;
+    }
+    const lastWsRef: { current: MockWsHandle | null } = { current: null };
+
+    class MockGameWebSocket implements MockWsHandle {
+      onopen: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      constructor() {
+        lastWsRef.current = this;
+      }
+      close() {}
+    }
+    vi.stubGlobal("WebSocket", MockGameWebSocket);
 
     const calledUrls: string[] = [];
-    let gameStatusMode: "loading" | "missing_404" | "ready_zero" | "ready_det" = "missing_404";
-    let controlEnabled = true;
+    let gameStatusMode: "missing_404" | "stopped" | "running" = "missing_404";
+    let controlEnabled = false;
 
-    const makeGamePayload = (running: boolean, withDetections: boolean) => ({
+    const makeGamePayload = (running: boolean, withFrame: boolean, withDetections: boolean) => ({
       running,
       target_url: "https://webroyale.dev/",
       control_enabled: controlEnabled,
@@ -2186,7 +2218,7 @@ describe("VOXARE Companion Dashboard", () => {
       browser_available: true,
       image_width: running ? 1280 : null,
       image_height: running ? 800 : null,
-      frame_b64: running ? "AQID" : null,
+      frame_b64: withFrame ? "AQID" : null,
       detections: withDetections
         ? [
             {
@@ -2215,6 +2247,10 @@ describe("VOXARE Companion Dashboard", () => {
           active_card: "Giant",
         },
       ],
+      region_boxes: {
+        slot_1: { x: 200, y: 650, width: 70, height: 90 },
+        slot_2: { x: 290, y: 650, width: 70, height: 90 },
+      },
       whitelisted_regions: ["slot_1", "slot_2", "left_bridge"],
       capture_ms: 14.0,
       vision_ms: 42.0,
@@ -2223,7 +2259,7 @@ describe("VOXARE Companion Dashboard", () => {
       message: running ? "Streaming live frame." : "Browser stopped.",
     });
 
-    const baseFetch = createMockFetch({ arenaElixir: 8 });
+    const baseFetch = createMockFetch({ healthOk: false, arenaElixir: 8 });
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -2233,17 +2269,19 @@ describe("VOXARE Companion Dashboard", () => {
           if (gameStatusMode === "missing_404") {
             return new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 });
           }
-          return new Response(JSON.stringify(makeGamePayload(false, false)), { status: 200 });
-        }
-        if (url.endsWith("/api/game/start")) {
-          gameStatusMode = "ready_zero";
-          return new Response(JSON.stringify(makeGamePayload(true, false)), { status: 200 });
-        }
-        if (url.endsWith("/api/game/state")) {
           return new Response(
-            JSON.stringify(makeGamePayload(true, gameStatusMode === "ready_det")),
+            JSON.stringify(makeGamePayload(gameStatusMode === "running", false, false)),
             { status: 200 }
           );
+        }
+        if (url.endsWith("/api/game/start")) {
+          gameStatusMode = "running";
+          return new Response(JSON.stringify(makeGamePayload(true, false, false)), { status: 200 });
+        }
+        if (url.endsWith("/api/game/control")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { enabled?: boolean };
+          controlEnabled = Boolean(body.enabled);
+          return new Response(JSON.stringify(makeGamePayload(true, true, true)), { status: 200 });
         }
         if (url.endsWith("/api/game/command")) {
           const body = JSON.parse(String(init?.body ?? "{}")) as {
@@ -2276,7 +2314,7 @@ describe("VOXARE Companion Dashboard", () => {
         }
         if (url.endsWith("/api/game/kill")) {
           controlEnabled = false;
-          return new Response(JSON.stringify(makeGamePayload(true, true)), { status: 200 });
+          return new Response(JSON.stringify(makeGamePayload(true, true, true)), { status: 200 });
         }
         return baseFetch(input);
       })
@@ -2284,16 +2322,47 @@ describe("VOXARE Companion Dashboard", () => {
 
     render(<App />);
 
-    // 1. Endpoint missing (404) distinct status on Live Game panel
+    // 1. Even with /health down, /api/game/status 404 shows Endpoint Missing (404), NOT Backend Unreachable
     expect(await screen.findByText(/Endpoint Missing \(404\)/i)).toBeInTheDocument();
+    expect(screen.queryByText(/^Backend Unreachable$/i)).not.toBeInTheDocument();
 
-    // 2. Start Live Browser -> Zero Detections + approximate elixir + YOLO >= 0.45 suggestion
+    // 2. Start Live Browser -> Stream Connecting... -> WS Zero Detections -> WS Detections -> WS Disconnected + Reconnect
     fireEvent.click(screen.getByRole("button", { name: /Start Live Browser/i }));
-    expect(await screen.findByText(/Live Stream · Zero Detections/i)).toBeInTheDocument();
-    expect(screen.getByText(/Elixir ~7\.4 \/ 10 \(approximate\)/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Stream Connecting\.\.\./i)).toBeInTheDocument();
+
+    await waitFor(() => expect(lastWsRef.current).not.toBeNull());
+    lastWsRef.current?.onopen?.();
+    lastWsRef.current?.onmessage?.({ data: JSON.stringify(makeGamePayload(true, true, false)) });
+    expect(await screen.findByText(/Stream Live · Zero Detections/i)).toBeInTheDocument();
+
+    lastWsRef.current?.onmessage?.({ data: JSON.stringify(makeGamePayload(true, true, true)) });
+    expect(await screen.findByText(/Stream Live · 1 Detection\(s\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/~7\.4 \/ 10 \(approximate\)/i)).toBeInTheDocument();
     expect(screen.getByText(/YOLO suggests: giant \(82%\)/i)).toBeInTheDocument();
 
-    // 3. Interim voice transcript in Live Game never calls /api/game/command
+    // Closing WebSocket transitions cleanly to Stream Disconnected with Reconnect button (never Backend Unreachable)
+    lastWsRef.current?.onclose?.();
+    expect(await screen.findByText(/Stream Disconnected \(Polling Frame Fallback\)/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Reconnect$/i })).toBeInTheDocument();
+
+    // 3. Opponent training bot confirmation checkbox gates Enable Real Control
+    const enableControlBtn = screen.getByRole("button", { name: /Enable Real Control/i });
+    expect(enableControlBtn).toBeDisabled();
+    fireEvent.click(screen.getByLabelText(/I confirm the opponent is the training bot/i));
+    expect(enableControlBtn).not.toBeDisabled();
+    fireEvent.click(enableControlBtn);
+    expect(await screen.findByText(/Real Control: ON/i)).toBeInTheDocument();
+
+    // 4. Fullscreen toggle keeps KILL SWITCH and transcript overlay visible
+    const fsBtn = screen.getByRole("button", { name: /^Fullscreen$/i });
+    fireEvent.click(fsBtn);
+    expect(await screen.findByRole("button", { name: /Exit Fullscreen/i })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /^KILL SWITCH$/i }).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(/Transcript:/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Exit Fullscreen/i }));
+    expect(await screen.findByRole("button", { name: /^Fullscreen$/i })).toBeInTheDocument();
+
+    // 5. Interim voice transcript in Live Game never calls /api/game/command
     const liveSection = screen.getByRole("region", { name: /Live Game View/i });
     fireEvent.click(within(liveSection).getByRole("button", { name: /^Speak \(en-US\)$/i }));
     await waitFor(() => expect(liveRecRef.current).not.toBeNull());
@@ -2307,20 +2376,16 @@ describe("VOXARE Companion Dashboard", () => {
     expect(calledUrls.filter((u) => u.endsWith("/api/game/command"))).toHaveLength(0);
     fireEvent.click(within(liveSection).getByRole("button", { name: /Stop Speaking/i }));
 
-    // Trigger Preview via finalized typed command
+    // Preview + Confirm + Kill Switch
     const liveInput = screen.getByLabelText(/Finalized Command for Live Game/i);
     fireEvent.change(liveInput, { target: { value: "Play Giant at left bridge" } });
     fireEvent.click(screen.getByRole("button", { name: /Preview Action/i }));
+    expect((await screen.findAllByText(/slot_2 → left_bridge/i)).length).toBeGreaterThanOrEqual(1);
 
-    expect(await screen.findByText(/slot_2 → left_bridge/i)).toBeInTheDocument();
-    expect(screen.getByText(/18\.4 ms/i)).toBeInTheDocument();
-
-    // Confirm executes click command
     fireEvent.click(screen.getByRole("button", { name: /Confirm & Execute Clicks/i }));
     expect(await screen.findByText(/Executed 1 command: Giant/i)).toBeInTheDocument();
 
-    // Kill switch forces Real Control OFF immediately
-    fireEvent.click(screen.getByRole("button", { name: /^KILL SWITCH$/i }));
+    fireEvent.click(screen.getAllByRole("button", { name: /^KILL SWITCH$/i })[0]);
     await waitFor(() => {
       expect(calledUrls.filter((u) => u.endsWith("/api/game/kill"))).toHaveLength(1);
     });

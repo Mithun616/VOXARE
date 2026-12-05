@@ -438,22 +438,35 @@ export function VisionPanel({
 
   return (
     <section className="vx-vision-view" aria-labelledby="vx-vision-heading">
-      <div className="vx-bench-header">
-        <div>
-          <h2 id="vx-vision-heading" className="vx-stage-title">
-            Voice + Vision Assistant
-          </h2>
-          <p className="vx-bench-subtitle">
-            Linear flow: (1) screenshot → (2) voice/typed command → (3) YOLO11s detections → (4) interpretation → (5) confirm/reject.
-          </p>
-        </div>
+      <LiveGamePanel
+        backendStatus={backendStatus}
+        webSpeechSupported={webSpeechSupported}
+        speechLocale={speechLocale}
+        speechMode={speechMode}
+        onLogEvent={onLogEvent}
+      />
 
-        <span className={`vx-eng-pill ${modelBadgeClass}`} role="status" aria-live="polite">
-          {modelBadgeText}
-        </span>
-      </div>
+      <details className="vx-screenshot-collapse">
+        <summary className="vx-diagnostics-summary">
+          <span>Static Screenshot Detection &amp; Demo Presets (Offline Reference)</span>
+          <span className={`vx-eng-pill ${modelBadgeClass}`} role="status" aria-live="polite">
+            {modelBadgeText}
+          </span>
+        </summary>
 
-      <div className="vx-vision-controls-card">
+        <div className="vx-screenshot-collapse-body">
+          <div className="vx-bench-header">
+            <div>
+              <h2 id="vx-vision-heading" className="vx-stage-title">
+                Voice + Vision Assistant
+              </h2>
+              <p className="vx-bench-subtitle">
+                Linear flow: (1) screenshot → (2) voice/typed command → (3) YOLO11s detections → (4) interpretation → (5) confirm/reject.
+              </p>
+            </div>
+          </div>
+
+          <div className="vx-vision-controls-card">
         <div className="vx-demo-bar" role="region" aria-label="Demo mode presets">
           <span className="vx-field-label">Demo Mode (Preloads sample + command; click each step manually)</span>
           <div className="vx-demo-presets-row">
@@ -865,14 +878,8 @@ export function VisionPanel({
           )}
         </section>
       )}
-
-      <LiveGamePanel
-        backendStatus={backendStatus}
-        webSpeechSupported={webSpeechSupported}
-        speechLocale={speechLocale}
-        speechMode={speechMode}
-        onLogEvent={onLogEvent}
-      />
+        </div>
+      </details>
     </section>
   );
 }

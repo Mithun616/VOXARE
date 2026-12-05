@@ -2345,15 +2345,152 @@ body {
   gap: 6px;
 }
 
-.vx-live-game-card {
-  margin-top: 16px;
-  padding: 16px;
+.vx-vision-workspace {
+  width: 100%;
+  margin: 0 auto;
+}
+
+.vx-live-primary-shell {
+  width: 100%;
+  padding: 12px;
   border-radius: 14px;
   background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
+}
+
+.vx-live-workspace-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(300px, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.vx-live-frame-column {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vx-live-frame-column.is-fullscreen,
+.vx-live-frame-column:fullscreen {
+  background: #050608;
+  padding: 12px;
+  width: 100vw;
+  height: 100vh;
+}
+
+.vx-live-frame-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vx-live-title-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+.vx-live-stage-viewport {
+  position: relative;
+  width: 100%;
+  height: calc(100vh - 178px);
+  max-height: calc(100vh - 178px);
+  min-height: 360px;
+  background: #040507;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vx-live-frame-column.is-fullscreen .vx-live-stage-viewport,
+.vx-live-frame-column:fullscreen .vx-live-stage-viewport {
+  height: calc(100vh - 90px);
+  max-height: calc(100vh - 90px);
+}
+
+.vx-live-stage-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.vx-live-overlay-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.vx-scaled-box {
+  position: absolute;
+  border: 2px solid #3b82f6;
+  background: rgba(59, 130, 246, 0.14);
+  box-sizing: border-box;
+}
+
+.vx-scaled-box.is-uncertain {
+  border-color: #f59e0b;
+  border-style: dashed;
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.vx-scaled-box.is-slot {
+  border-color: #22c55e;
+  border-style: dashed;
+  background: rgba(34, 197, 94, 0.08);
+}
+
+.vx-scaled-box-label {
+  position: absolute;
+  top: -18px;
+  left: 0;
+  background: rgba(5, 6, 8, 0.88);
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.vx-fullscreen-hud {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(8, 10, 14, 0.9);
+  border: 1px solid var(--border-strong);
+  color: #f8fafc;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  max-width: 90%;
+}
+
+.vx-live-controls-column {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  max-height: calc(100vh - 115px);
+  overflow-y: auto;
+}
+
+.vx-opponent-warning-box {
+  padding: 10px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.4);
 }
 
 .vx-live-safety-pills,
@@ -2364,9 +2501,18 @@ body {
   gap: 8px;
 }
 
-.vx-live-game-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.vx-screenshot-collapse {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+}
+
+.vx-screenshot-collapse-body {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
 }
 
@@ -2374,7 +2520,7 @@ body {
   min-height: 36px;
   padding: 6px 14px;
   border-radius: 8px;
-  border: 1px solid rgba(239, 68, 68, 0.7);
+  border: 1px solid rgba(239, 68, 68, 0.8);
   background: #dc2626;
   color: #ffffff;
   font-size: 0.78rem;
@@ -2388,9 +2534,18 @@ body {
   cursor: not-allowed;
 }
 
-@media (max-width: 960px) {
-  .vx-live-game-grid {
+@media (max-width: 1000px) {
+  .vx-live-workspace-grid {
     grid-template-columns: 1fr;
+  }
+
+  .vx-live-stage-viewport {
+    height: auto;
+    max-height: 65vh;
+  }
+
+  .vx-live-controls-column {
+    max-height: none;
   }
 }
 

@@ -282,7 +282,10 @@ async def test_live_game_blocks_play_when_elixir_insufficient_and_via_api(tmp_pa
 
         state_resp = client.get("/api/game/state")
         assert state_resp.status_code == 200
-        assert state_resp.json()["elixir_approximate"] == pytest.approx(2.0, abs=0.2)
+        state_json = state_resp.json()
+        assert state_json["elixir_approximate"] == pytest.approx(2.0, abs=0.2)
+        assert state_json["region_boxes"]["slot_1"]["x"] == 200
+        assert "left_bridge" in state_json["region_boxes"]
 
         # Giant costs 5 > ~2.0 approximate elixir -> blocked
         cmd_resp = client.post(
