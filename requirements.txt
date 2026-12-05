@@ -15,7 +15,7 @@ faster-whisper>=1.1.0
 # Computer vision and image loading (Milestone 2A / Phase 6 YOLO11s)
 opencv-python>=4.9.0
 numpy>=1.26.0
-pillow>=10.0.0
+pillow>=13.0.0
 onnxruntime>=1.18.0
 
 # Testing & Browser Automation (Training Camp only)
