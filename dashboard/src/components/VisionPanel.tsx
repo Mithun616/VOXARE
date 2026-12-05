@@ -347,27 +347,52 @@ export function VisionPanel({
     setFusionAnnouncement("Suggestion rejected cleanly without executing.");
   };
 
-  const modelBadgeText =
-    backendStatus !== "connected"
-      ? "Backend Disconnected"
-      : visionStatus === null
-        ? "Checking model..."
-        : visionStatus.available
-          ? `Ready (${visionStatus.provider} · ${visionStatus.num_classes ?? 155} classes)`
-          : `Unavailable: ${visionStatus.message}`;
+  let modelBadgeText: string;
+  let modelBadgeClass: string;
 
-  const modelBadgeClass =
-    backendStatus === "connected" && visionStatus?.available ? "is-ready" : "is-missing";
+  if (backendStatus !== "connected") {
+    modelBadgeText =
+      backendStatus === "checking" ? "Checking model..." : "Backend Disconnected (Unreachable)";
+    modelBadgeClass = backendStatus === "checking" ? "is-state-loading" : "is-state-unreachable";
+  } else if (visionStatus === null) {
+    modelBadgeText = "Checking model...";
+    modelBadgeClass = "is-state-loading";
+  } else if (!visionStatus.available) {
+    const isMissing404 =
+      visionStatus.httpStatus === 404 || visionStatus.message.includes("HTTP 404");
+    modelBadgeText = `Unavailable: ${visionStatus.message}`;
+    modelBadgeClass = isMissing404 ? "is-state-missing" : "is-state-unavailable";
+  } else if (result && result.detections.length === 0) {
+    modelBadgeText = "Ready · 0 Detections (Empty Frame)";
+    modelBadgeClass = "is-state-empty";
+  } else if (result && result.detections.length > 0) {
+    modelBadgeText = `Ready · ${result.detections.length} Detection(s) (${visionStatus.provider})`;
+    modelBadgeClass = "is-state-ready";
+  } else {
+    modelBadgeText = `Ready (${visionStatus.provider} · ${visionStatus.num_classes ?? 155} classes)`;
+    modelBadgeClass = "is-state-ready";
+  }
+
+  const matchedBoxes = fusionResult?.relevant_detections ?? [];
+  const isMatchedDetection = (classId: number, x1: number, y1: number, x2: number, y2: number) =>
+    matchedBoxes.some(
+      (m) =>
+        m.class_id === classId &&
+        m.bbox.x1 === x1 &&
+        m.bbox.y1 === y1 &&
+        m.bbox.x2 === x2 &&
+        m.bbox.y2 === y2
+    );
 
   return (
     <section className="vx-vision-view" aria-labelledby="vx-vision-heading">
       <div className="vx-bench-header">
         <div>
           <h2 id="vx-vision-heading" className="vx-stage-title">
-            YOLO11s Vision &amp; Voice Context Fusion
+            Voice + Vision Assistant
           </h2>
           <p className="vx-bench-subtitle">
-            Read-only ONNX Runtime card detection (640×640, 155 classes) fused with finalized speech commands. Live Clash Royale remains strictly advisory-only.
+            Linear flow: (1) screenshot → (2) voice/typed command → (3) YOLO11s detections → (4) interpretation → (5) confirm/reject.
           </p>
         </div>
 
@@ -377,6 +402,7 @@ export function VisionPanel({
       </div>
 
       <div className="vx-vision-controls-card">
+        <span className="vx-step-tag">Step 1 · Choose or Upload Screenshot</span>
         <div className="vx-vision-control-row">
           <div className="vx-vision-field">
             <label className="vx-field-label" htmlFor="vx-vision-upload">
@@ -438,6 +464,9 @@ export function VisionPanel({
           </button>
         </div>
 
+        <span className="vx-step-tag" style={{ marginTop: 6 }}>
+          Step 2 · Speak or Type a Command
+        </span>
         <div className="vx-fusion-command-bar">
           <div className="vx-vision-field vx-fusion-input-grow">
             <label className="vx-field-label" htmlFor="vx-fusion-transcript">
@@ -448,7 +477,7 @@ export function VisionPanel({
               id="vx-fusion-transcript"
               type="text"
               className="vx-text-input"
-              placeholder='e.g., "Where is Mortar?", "What cards are detected?", or "Play Fireball on the left lane"'
+              placeholder='e.g., "Where is Mortar?", "What cards are detected?", or "Play Giant at left bridge"'
               value={fusionTranscript}
               onChange={(e) => {
                 setFusionTranscript(e.target.value);
@@ -513,92 +542,13 @@ export function VisionPanel({
         {fusionAnnouncement ?? ""}
       </div>
 
-      {fusionResult && (
-        <section className="vx-fusion-result-card" aria-label="Voice and Vision Context Fusion Result">
-          <div className="vx-section-header">
-            <h3 className="vx-section-title">Combined Voice + Vision Interpretation</h3>
-            <span className="vx-tag vx-tag-blue">
-              {executionMode === "mock_arena" ? "Mock Arena Mode" : "Advisory Read-Only"}
-            </span>
-          </div>
-
-          <div className="vx-fusion-metrics-grid">
-            <div className="vx-metric-cell">
-              <span className="vx-field-label">Speech Confidence</span>
-              <strong>
-                {fusionResult.speech_confidence !== null &&
-                Number.isFinite(fusionResult.speech_confidence)
-                  ? `${(fusionResult.speech_confidence * 100).toFixed(1)}%`
-                  : "Not measured"}
-              </strong>
-            </div>
-            <div className="vx-metric-cell">
-              <span className="vx-field-label">Detection Confidence</span>
-              <strong>
-                {fusionResult.detection_confidence !== null &&
-                Number.isFinite(fusionResult.detection_confidence)
-                  ? `${(fusionResult.detection_confidence * 100).toFixed(1)}%`
-                  : "None detected"}
-              </strong>
-            </div>
-            <div className="vx-metric-cell">
-              <span className="vx-field-label">Context-Match Status</span>
-              <strong>{fusionResult.context_match_status}</strong>
-            </div>
-            <div className="vx-metric-cell">
-              <span className="vx-field-label">Validation Status</span>
-              <strong>{fusionResult.command_validation_status}</strong>
-            </div>
-          </div>
-
-          <p className="vx-val-suggested">{fusionResult.validation_explanation}</p>
-
-          {fusionResult.relevant_detections.length > 0 && (
-            <div className="vx-val-reason">
-              Relevant boxes:{" "}
-              {fusionResult.relevant_detections
-                .map(
-                  (m) =>
-                    `${m.class_name} (${(m.detection_confidence * 100).toFixed(1)}%, ${m.spatial_region}, [${m.bbox.x1}, ${m.bbox.y1}, ${m.bbox.x2}, ${m.bbox.y2}])`
-                )
-                .join(" | ")}
-            </div>
-          )}
-
-          <div className="vx-recovery-actions" role="group" aria-label="Context fusion confirmation controls">
-            <button
-              type="button"
-              className="vx-confirm-btn"
-              onClick={() => void handleConfirmFusion()}
-              disabled={fusionConfirmed || isDetecting}
-            >
-              {fusionResult.executable_in_mock_arena && executionMode === "mock_arena"
-                ? "Confirm & Execute in Mock Arena"
-                : "Confirm Interpretation"}
-            </button>
-            <button type="button" className="vx-reset-btn" onClick={handleEditFusion} disabled={isDetecting}>
-              Edit
-            </button>
-            <button type="button" className="vx-reset-btn" onClick={handleRepeatFusion} disabled={isDetecting}>
-              Repeat
-            </button>
-            <button type="button" className="vx-reset-btn" onClick={handleRejectFusion} disabled={isDetecting}>
-              Reject
-            </button>
-          </div>
-
-          {mockOutcomeNote && (
-            <p className="vx-confirmed-command-box" role="status">
-              {mockOutcomeNote}
-            </p>
-          )}
-        </section>
-      )}
-
       <div className="vx-vision-grid">
         <div className="vx-vision-preview-card">
           <div className="vx-section-header">
-            <h3 className="vx-section-title">Screenshot &amp; Bounding Boxes</h3>
+            <div>
+              <span className="vx-step-tag">Step 3 · Detections &amp; Overlay</span>
+              <h3 className="vx-section-title">Screenshot &amp; Bounding Boxes</h3>
+            </div>
             {result && (
               <span className="vx-diagnostics-meta">
                 {result.image_width}×{result.image_height}
@@ -625,6 +575,25 @@ export function VisionPanel({
                     const w = Math.max(1, det.bbox.x2 - det.bbox.x1);
                     const h = Math.max(1, det.bbox.y2 - det.bbox.y1);
                     const labelY = det.bbox.y1 > 22 ? det.bbox.y1 - 6 : det.bbox.y1 + 16;
+                    const isUncertain = det.confidence < 0.45;
+                    const isMatched = isMatchedDetection(
+                      det.class_id,
+                      det.bbox.x1,
+                      det.bbox.y1,
+                      det.bbox.x2,
+                      det.bbox.y2
+                    );
+                    const strokeColor = isMatched
+                      ? "#10b981"
+                      : isUncertain
+                        ? "#f59e0b"
+                        : "#3b82f6";
+                    const fillColor = isMatched
+                      ? "rgba(16, 185, 129, 0.22)"
+                      : isUncertain
+                        ? "rgba(245, 158, 11, 0.14)"
+                        : "rgba(59, 130, 246, 0.14)";
+                    const baseWidth = Math.max(2, Math.round(result.image_width / 240));
                     return (
                       <g key={`${det.class_id}-${idx}`}>
                         <rect
@@ -632,9 +601,10 @@ export function VisionPanel({
                           y={det.bbox.y1}
                           width={w}
                           height={h}
-                          fill="rgba(59, 130, 246, 0.14)"
-                          stroke="#3b82f6"
-                          strokeWidth={Math.max(2, Math.round(result.image_width / 240))}
+                          fill={fillColor}
+                          stroke={strokeColor}
+                          strokeWidth={isMatched ? Math.round(baseWidth * 1.6) : baseWidth}
+                          strokeDasharray={isUncertain ? "8 5" : undefined}
                         />
                         <text
                           x={det.bbox.x1 + 4}
@@ -646,7 +616,9 @@ export function VisionPanel({
                           stroke="#050608"
                           strokeWidth={Math.max(3, Math.round(result.image_width / 180))}
                         >
-                          {det.class_name} ({Math.round(det.confidence * 100)}%)
+                          {det.class_name} ({Math.round(det.confidence * 100)}%
+                          {isUncertain ? " · uncertain" : ""}
+                          {isMatched ? " · match" : ""})
                         </text>
                       </g>
                     );
@@ -696,19 +668,35 @@ export function VisionPanel({
                 </div>
               ) : (
                 <ul className="vx-vision-detections-list" aria-label="Detected classes">
-                  {result.detections.map((det, idx) => (
-                    <li key={`${det.class_id}-${idx}`} className="vx-vision-det-item">
-                      <div>
-                        <strong>{det.class_name}</strong>
-                        <span className="vx-val-reason" style={{ marginLeft: 8 }}>
-                          #{det.class_id} • [{det.bbox.x1}, {det.bbox.y1}, {det.bbox.x2}, {det.bbox.y2}]
+                  {result.detections.map((det, idx) => {
+                    const isUncertain = det.confidence < 0.45;
+                    const isMatched = isMatchedDetection(
+                      det.class_id,
+                      det.bbox.x1,
+                      det.bbox.y1,
+                      det.bbox.x2,
+                      det.bbox.y2
+                    );
+                    return (
+                      <li key={`${det.class_id}-${idx}`} className="vx-vision-det-item">
+                        <div>
+                          <strong>{det.class_name}</strong>
+                          {isMatched && (
+                            <span className="vx-tag vx-tag-blue" style={{ marginLeft: 8 }}>
+                              Matched
+                            </span>
+                          )}
+                          <span className="vx-val-reason" style={{ marginLeft: 8 }}>
+                            #{det.class_id} • [{det.bbox.x1}, {det.bbox.y1}, {det.bbox.x2}, {det.bbox.y2}]
+                          </span>
+                        </div>
+                        <span className={`vx-eng-pill ${isUncertain ? "is-uncertain" : "is-ready"}`}>
+                          {(det.confidence * 100).toFixed(1)}%
+                          {isUncertain ? " · uncertain" : ""}
                         </span>
-                      </div>
-                      <span className="vx-eng-pill is-ready">
-                        {(det.confidence * 100).toFixed(1)}%
-                      </span>
-                    </li>
-                  ))}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </>
@@ -719,6 +707,95 @@ export function VisionPanel({
           )}
         </div>
       </div>
+
+      {fusionResult && (
+        <section className="vx-fusion-result-card" aria-label="Voice and Vision Context Fusion Result">
+          <div className="vx-section-header">
+            <div>
+              <span className="vx-step-tag">Step 4 · Interpretation &amp; Step 5 · Confirmation</span>
+              <h3 className="vx-section-title">Combined Voice + Vision Interpretation</h3>
+            </div>
+            <span className="vx-tag vx-tag-blue">
+              Advisory-only — real game untouched
+            </span>
+          </div>
+
+          <div className="vx-fusion-metrics-grid">
+            <div className="vx-metric-cell">
+              <span className="vx-field-label">Speech Recognition</span>
+              <strong>
+                {fusionResult.speech_confidence !== null &&
+                Number.isFinite(fusionResult.speech_confidence)
+                  ? `${(fusionResult.speech_confidence * 100).toFixed(1)}%`
+                  : "Not measured"}
+              </strong>
+            </div>
+            <div className="vx-metric-cell">
+              <span className="vx-field-label">Object Detection</span>
+              <strong>
+                {fusionResult.detection_confidence !== null &&
+                Number.isFinite(fusionResult.detection_confidence)
+                  ? `${(fusionResult.detection_confidence * 100).toFixed(1)}%${
+                      fusionResult.detection_confidence < 0.45 ? " (uncertain)" : ""
+                    }`
+                  : "None detected"}
+              </strong>
+            </div>
+            <div className="vx-metric-cell">
+              <span className="vx-field-label">Context Match</span>
+              <strong className={`vx-match-pill is-match-${fusionResult.context_match_status}`}>
+                {fusionResult.context_match_status}
+              </strong>
+            </div>
+            <div className="vx-metric-cell">
+              <span className="vx-field-label">Command Validation</span>
+              <strong>{fusionResult.command_validation_status}</strong>
+            </div>
+          </div>
+
+          <p className="vx-val-suggested">{fusionResult.validation_explanation}</p>
+
+          {fusionResult.relevant_detections.length > 0 && (
+            <div className="vx-val-reason">
+              Relevant boxes:{" "}
+              {fusionResult.relevant_detections
+                .map(
+                  (m) =>
+                    `${m.class_name} (${(m.detection_confidence * 100).toFixed(1)}%, ${m.spatial_region}, [${m.bbox.x1}, ${m.bbox.y1}, ${m.bbox.x2}, ${m.bbox.y2}])`
+                )
+                .join(" | ")}
+            </div>
+          )}
+
+          <div className="vx-recovery-actions" role="group" aria-label="Context fusion confirmation controls">
+            <button
+              type="button"
+              className="vx-confirm-btn"
+              onClick={() => void handleConfirmFusion()}
+              disabled={fusionConfirmed || isDetecting}
+            >
+              {fusionResult.executable_in_mock_arena && executionMode === "mock_arena"
+                ? "Confirm & Execute in Mock Arena"
+                : "Confirm Interpretation"}
+            </button>
+            <button type="button" className="vx-reset-btn" onClick={handleEditFusion} disabled={isDetecting}>
+              Edit
+            </button>
+            <button type="button" className="vx-reset-btn" onClick={handleRepeatFusion} disabled={isDetecting}>
+              Repeat
+            </button>
+            <button type="button" className="vx-reset-btn" onClick={handleRejectFusion} disabled={isDetecting}>
+              Reject
+            </button>
+          </div>
+
+          {mockOutcomeNote && (
+            <p className="vx-confirmed-command-box" role="status">
+              {mockOutcomeNote}
+            </p>
+          )}
+        </section>
+      )}
     </section>
   );
 }

@@ -439,16 +439,16 @@ export function VoiceCommandPanel({
           <div className="vx-live-metrics" aria-label="Actual live speech telemetry">
             <div className="vx-metric-cell">
               <span className="vx-field-label">Engine</span>
-              <strong>{activeEngineName ?? "--"}</strong>
+              <strong>{activeEngineName ?? "Not run yet"}</strong>
             </div>
             <div className="vx-metric-cell">
               <span className="vx-field-label">Clip</span>
-              <strong>{audioDurationSeconds !== null ? `${audioDurationSeconds.toFixed(2)}s` : "--"}</strong>
+              <strong>{audioDurationSeconds !== null ? `${audioDurationSeconds.toFixed(2)}s` : "Not recorded"}</strong>
             </div>
             <div className="vx-metric-cell">
               <span className="vx-field-label">Latency</span>
               <strong>
-                {transcriptionDurationMs !== null ? `${transcriptionDurationMs.toFixed(0)} ms` : "--"}
+                {transcriptionDurationMs !== null ? `${transcriptionDurationMs.toFixed(0)} ms` : "Not measured"}
               </strong>
             </div>
             <div className="vx-metric-cell">

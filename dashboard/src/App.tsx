@@ -73,7 +73,7 @@ export function App() {
   const [visionStatus, setVisionStatus] = useState<YoloModelStatusResponse | null>(null);
   const [lastChecked, setLastChecked] = useState<string | null>(null);
 
-  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>("arena");
+  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>("vision");
   const [arenaSurface, setArenaSurface] = useState<ArenaSurface>("arena");
   const [executionMode, setExecutionMode] = useState<ExecutionMode>("mock_arena");
   const [arenaState, setArenaState] = useState<MockArenaState | null>(null);
@@ -1016,6 +1016,7 @@ export function App() {
           workspaceView={workspaceView}
           arenaSurface={arenaSurface}
           isVoiceBusy={isVoiceBusy}
+          hasBenchmarkData={benchmarkResult !== null || humanEvalRuns.length > 0}
           backendStatus={backendStatus}
           healthInfo={healthInfo}
           visionStatus={visionStatus}

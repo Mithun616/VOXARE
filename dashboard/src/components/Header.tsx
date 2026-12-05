@@ -13,6 +13,7 @@ interface HeaderProps {
   workspaceView: WorkspaceView;
   arenaSurface: ArenaSurface;
   isVoiceBusy: boolean;
+  hasBenchmarkData?: boolean;
   backendStatus: BackendStatus;
   healthInfo: HealthResponse | null;
   visionStatus: YoloModelStatusResponse | null;
@@ -34,6 +35,7 @@ export function Header({
   workspaceView,
   arenaSurface,
   isVoiceBusy,
+  hasBenchmarkData = false,
   backendStatus,
   healthInfo,
   visionStatus,
@@ -51,6 +53,7 @@ export function Header({
   onRefreshHealth,
 }: HeaderProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [devOpen, setDevOpen] = useState(false);
 
   let statusClass: string;
   let statusLabel: string;
@@ -120,6 +123,16 @@ export function Header({
             <button
               type="button"
               role="tab"
+              aria-selected={workspaceView === "vision"}
+              className={`vx-mode-tab ${workspaceView === "vision" ? "active" : ""}`}
+              onClick={() => onWorkspaceViewChange("vision")}
+              disabled={isVoiceBusy}
+            >
+              Voice + Vision
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={workspaceView === "arena"}
               className={`vx-mode-tab ${workspaceView === "arena" ? "active" : ""}`}
               onClick={() => onWorkspaceViewChange("arena")}
@@ -127,50 +140,32 @@ export function Header({
             >
               Mock Arena
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={workspaceView === "benchmark"}
-              className={`vx-mode-tab ${workspaceView === "benchmark" ? "active" : ""}`}
-              onClick={() => onWorkspaceViewChange("benchmark")}
-              disabled={isVoiceBusy}
-            >
-              Benchmark (Vosk vs Whisper)
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={workspaceView === "vision"}
-              className={`vx-mode-tab ${workspaceView === "vision" ? "active" : ""}`}
-              onClick={() => onWorkspaceViewChange("vision")}
-              disabled={isVoiceBusy}
-            >
-              Vision (YOLO11s)
-            </button>
+            {(devOpen || hasBenchmarkData || workspaceView === "benchmark") && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={workspaceView === "benchmark"}
+                className={`vx-mode-tab ${workspaceView === "benchmark" ? "active" : ""}`}
+                onClick={() => onWorkspaceViewChange("benchmark")}
+                disabled={isVoiceBusy}
+              >
+                Benchmark
+              </button>
+            )}
           </div>
 
-          <div className="vx-mode-tabs vx-exec-mode-tabs" role="tablist" aria-label="Execution mode">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={executionMode === "mock_arena"}
-              className={`vx-mode-tab ${executionMode === "mock_arena" ? "active" : ""}`}
-              onClick={() => onModeSwitch("mock_arena")}
-              disabled={isVoiceBusy}
-            >
-              Mock Arena (Execute)
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={executionMode === "advisory_only"}
-              className={`vx-mode-tab ${executionMode === "advisory_only" ? "active" : ""}`}
-              onClick={() => onModeSwitch("advisory_only")}
-              disabled={isVoiceBusy}
-            >
-              Advisory Only (Read-Only)
-            </button>
-          </div>
+          <button
+            type="button"
+            className={`vx-dev-toggle-btn ${devOpen ? "is-open" : ""}`}
+            aria-expanded={devOpen || hasBenchmarkData || workspaceView === "benchmark"}
+            onClick={() => setDevOpen((prev) => !prev)}
+          >
+            Developer
+          </button>
+
+          <span className="vx-permanent-safety-badge" role="note">
+            Advisory-only — real game is never controlled
+          </span>
         </nav>
 
         <div className="vx-header-actions">
@@ -224,6 +219,32 @@ export function Header({
                 onClick={() => onArenaSurfaceChange("screenshot")}
               >
                 Reference Frame
+              </button>
+            </div>
+          </div>
+
+          <div className="vx-setting-item">
+            <span className="vx-field-label">Simulation Execution Mode</span>
+            <div className="vx-mode-tabs" role="tablist" aria-label="Execution mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={executionMode === "mock_arena"}
+                className={`vx-mode-tab ${executionMode === "mock_arena" ? "active" : ""}`}
+                onClick={() => onModeSwitch("mock_arena")}
+                disabled={isVoiceBusy}
+              >
+                Mock Arena (Execute)
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={executionMode === "advisory_only"}
+                className={`vx-mode-tab ${executionMode === "advisory_only" ? "active" : ""}`}
+                onClick={() => onModeSwitch("advisory_only")}
+                disabled={isVoiceBusy}
+              >
+                Advisory Only (Read-Only)
               </button>
             </div>
           </div>

@@ -142,6 +142,13 @@ describe("VOXARE Companion Dashboard", () => {
     expect(screen.getByRole("link", { name: /skip to main controls/i })).toBeInTheDocument();
     expect(screen.getByRole("banner")).toBeInTheDocument();
     expect(screen.getByRole("main")).toBeInTheDocument();
+    expect(screen.getByText(/Advisory-only — real game is never controlled/i)).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Voice \+ Vision/i })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: /^Mock Arena$/i }));
     expect(screen.getByRole("complementary", { name: /voice assistant and controls/i })).toBeInTheDocument();
     expect(screen.getByText(/Speak • Plan • Play/i)).toBeInTheDocument();
 
@@ -149,14 +156,10 @@ describe("VOXARE Companion Dashboard", () => {
       expect(screen.getByText(/Mock Arena Elixir/i)).toBeInTheDocument();
     });
     expect(screen.getByText("8/10")).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /Mock Arena \(Execute\)/i })).toHaveAttribute(
-      "aria-selected",
-      "true"
-    );
 
     // Step 1 Idle copy and actual-metrics-only placeholders
     expect(screen.getByText(/Speak your command\./i)).toBeInTheDocument();
-    expect(screen.getByText(/Not measured/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Not measured/i).length).toBeGreaterThanOrEqual(1);
 
     // Arena towers, bridges, lanes, and waveform present
     expect(screen.getByText(/Opp\. Left Princess/i)).toBeInTheDocument();
@@ -309,6 +312,7 @@ describe("VOXARE Companion Dashboard", () => {
     vi.stubGlobal("fetch", mockFetch);
 
     render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Mock Arena$/i }));
     await waitFor(() => expect(screen.getByText("8/10")).toBeInTheDocument());
 
     const micStartBtn = screen.getByRole("button", { name: /Start microphone recording/i });
@@ -460,6 +464,7 @@ describe("VOXARE Companion Dashboard", () => {
     vi.stubGlobal("fetch", mockFetch);
 
     render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Mock Arena$/i }));
     await waitFor(() => expect(screen.getByText("8/10")).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole("button", { name: /Start microphone recording/i }));
@@ -479,6 +484,7 @@ describe("VOXARE Companion Dashboard", () => {
   it("opens dashboard settings drawer and toggles between Tactical Arena and Reference Frame", async () => {
     vi.stubGlobal("fetch", createMockFetch({ arenaElixir: 8 }));
     render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Mock Arena$/i }));
 
     const settingsBtn = await screen.findByRole("button", { name: /Dashboard settings/i });
     expect(settingsBtn).toHaveAttribute("aria-expanded", "false");
@@ -495,22 +501,26 @@ describe("VOXARE Companion Dashboard", () => {
   it("switches cleanly between Mock Arena and Advisory Only read-only mode", async () => {
     vi.stubGlobal("fetch", createMockFetch({ arenaElixir: 8 }));
     render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Mock Arena$/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/Mock Arena Elixir/i)).toBeInTheDocument();
     });
 
+    fireEvent.click(screen.getByRole("button", { name: /Dashboard settings/i }));
     const advisoryTab = screen.getByRole("tab", { name: /Advisory Only \(Read-Only\)/i });
     fireEvent.click(advisoryTab);
 
     expect(advisoryTab).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText(/Sample Elixir/i)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Reset Arena/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Reset Arena$/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Reset Arena State$/i })).toBeDisabled();
   });
 
   it("displays disconnected health state safely when backend is unreachable", async () => {
     vi.stubGlobal("fetch", createMockFetch({ healthOk: false }));
     render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Mock Arena$/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/Disconnected/i)).toBeInTheDocument();
@@ -522,6 +532,7 @@ describe("VOXARE Companion Dashboard", () => {
     const mockFetch = createMockFetch({ arenaElixir: 8 });
     vi.stubGlobal("fetch", mockFetch);
     render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Mock Arena$/i }));
 
     const resetBtn = await screen.findByRole("button", { name: /Reset Arena/i });
     await waitFor(() => expect(resetBtn).not.toBeDisabled());
@@ -543,6 +554,7 @@ describe("VOXARE Companion Dashboard", () => {
     });
 
     render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Mock Arena$/i }));
     const micBtn = await screen.findByRole("button", { name: /Start microphone recording/i });
     fireEvent.click(micBtn);
 
@@ -674,6 +686,7 @@ describe("VOXARE Companion Dashboard", () => {
     vi.stubGlobal("fetch", mockFetch);
 
     render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Mock Arena$/i }));
     const engineSelect = await screen.findByLabelText(/Speech recognition engine/i);
     const localeSelect = await screen.findByLabelText(/Web Speech accent language/i);
     expect(engineSelect).toHaveValue("web-speech");
@@ -714,7 +727,8 @@ describe("VOXARE Companion Dashboard", () => {
     });
     expect(screen.getByText(/EXECUTED \(MOCK ARENA\)/i)).toBeInTheDocument();
 
-    // Switching to Advisory Only prevents execution button and returns read-only
+    // Switching to Advisory Only via Settings prevents execution button and returns read-only
+    fireEvent.click(screen.getByRole("button", { name: /Dashboard settings/i }));
     fireEvent.click(screen.getByRole("tab", { name: /Advisory Only \(Read-Only\)/i }));
     expect(screen.queryByRole("button", { name: /Confirm & Execute/i })).not.toBeInTheDocument();
 
@@ -869,7 +883,8 @@ describe("VOXARE Companion Dashboard", () => {
     vi.stubGlobal("fetch", mockFetch);
 
     render(<App />);
-    fireEvent.click(screen.getByRole("tab", { name: /Benchmark \(Vosk vs Whisper\)/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Developer$/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Benchmark$/i }));
     fireEvent.click(screen.getByRole("button", { name: /Start microphone recording/i }));
     fireEvent.click(await screen.findByRole("button", { name: /Stop recording/i }));
 
@@ -932,6 +947,7 @@ describe("VOXARE Companion Dashboard", () => {
     vi.stubGlobal("fetch", mockFetch);
 
     render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Mock Arena$/i }));
     await waitFor(() => expect(screen.getByText("8/10")).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole("button", { name: /Start microphone recording/i }));
@@ -1019,6 +1035,7 @@ describe("VOXARE Companion Dashboard", () => {
     vi.stubGlobal("fetch", mockFetch);
 
     render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Mock Arena$/i }));
     await waitFor(() => expect(screen.getByText("8/10")).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole("button", { name: /Start microphone recording/i }));
@@ -1175,6 +1192,7 @@ describe("VOXARE Companion Dashboard", () => {
     vi.stubGlobal("fetch", mockFetch);
 
     render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Mock Arena$/i }));
     await waitFor(() => expect(screen.getByText("8/10")).toBeInTheDocument());
 
     // Capture Web Speech utterance with an unclear top transcript and a valid alternative
@@ -1325,7 +1343,6 @@ describe("VOXARE Companion Dashboard", () => {
     vi.stubGlobal("fetch", mockFetch);
 
     render(<App />);
-    fireEvent.click(screen.getByRole("tab", { name: /Vision \(YOLO11s\)/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/Ready \(CPUExecutionProvider · 155 classes\)/i)).toBeInTheDocument();
@@ -1475,7 +1492,6 @@ describe("VOXARE Companion Dashboard", () => {
     vi.stubGlobal("fetch", mockFetch);
 
     render(<App />);
-    fireEvent.click(screen.getByRole("tab", { name: /Vision \(YOLO11s\)/i }));
 
     const uploadInput = await screen.findByLabelText(/Upload Clash Royale Screenshot/i);
     const file = new File([new Uint8Array(64)], "screen.png", { type: "image/png" });
@@ -1556,7 +1572,6 @@ describe("VOXARE Companion Dashboard", () => {
     vi.stubGlobal("fetch", mockFetch);
 
     render(<App />);
-    fireEvent.click(screen.getByRole("tab", { name: /Vision \(YOLO11s\)/i }));
 
     await waitFor(() => {
       expect(
@@ -1647,7 +1662,6 @@ describe("VOXARE Companion Dashboard", () => {
     vi.stubGlobal("fetch", mockFetch);
 
     render(<App />);
-    fireEvent.click(screen.getByRole("tab", { name: /Vision \(YOLO11s\)/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/Ready \(CPUExecutionProvider · 155 classes\)/i)).toBeInTheDocument();
@@ -1716,7 +1730,6 @@ describe("VOXARE Companion Dashboard", () => {
     vi.stubGlobal("fetch", mockFetch);
 
     render(<App />);
-    fireEvent.click(screen.getByRole("tab", { name: /Vision \(YOLO11s\)/i }));
 
     await waitFor(() => {
       expect(screen.getByText("Checking model...")).toBeInTheDocument();
@@ -1849,6 +1862,7 @@ describe("VOXARE Companion Dashboard", () => {
     vi.stubGlobal("fetch", createMockFetch({ arenaElixir: 8 }));
 
     render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Mock Arena$/i }));
     const localeSelect = await screen.findByLabelText(/Web Speech accent language/i);
     fireEvent.change(localeSelect, { target: { value: "en-IN" } });
 
@@ -1912,6 +1926,7 @@ describe("VOXARE Companion Dashboard", () => {
     );
 
     render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Mock Arena$/i }));
     const typedInput = await screen.findByLabelText(/Typed Command Fallback/i);
     fireEvent.change(typedInput, { target: { value: "Play mortor at left bridge" } });
     fireEvent.click(screen.getByRole("button", { name: /Submit Typed/i }));
@@ -1925,5 +1940,155 @@ describe("VOXARE Companion Dashboard", () => {
     expect(soundBtn).toHaveTextContent("Sound: On");
     fireEvent.click(soundBtn);
     expect(screen.getByRole("button", { name: /Unmute sound feedback/i })).toHaveTextContent("Sound: Muted");
+  });
+
+  it("displays 4 separate status cards, highlights matched detections, flags <0.45 as uncertain, and explains destroyed Mock Arena towers", async () => {
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: vi.fn(() => "blob:mock-stage4-screen"),
+      revokeObjectURL: vi.fn(),
+    });
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/health") || url.endsWith("/api/speech/engines") || url.endsWith("/api/arena/state")) {
+        return createMockFetch({ arenaElixir: 8 })(input);
+      }
+      if (url.endsWith("/api/vision/status")) {
+        return new Response(
+          JSON.stringify({
+            available: true,
+            model: "YOLO11s",
+            model_path: "models/yolo/best.onnx",
+            provider: "CPUExecutionProvider",
+            num_classes: 155,
+            input_size: [640, 640],
+            message: "YOLO11s ONNX ready.",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/fusion/analyze")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            original_transcript: "Where is Mortar?",
+            is_final_transcript: true,
+            speech_confidence: null,
+            detection_confidence: 0.6476,
+            intent_kind: "locate_object",
+            parsed_command: {
+              original_transcript: "Where is Mortar?",
+              proposed_transcript: null,
+              suggested_interpretation: null,
+              actions: [
+                {
+                  action: "unknown",
+                  card: null,
+                  target_type: "unknown",
+                  target_side: "unknown",
+                  target_phrase: null,
+                  confidence: 0.0,
+                  notes: "Read-only query.",
+                },
+              ],
+              corrections: [],
+              asr_confidence: null,
+              confirmation_required: true,
+              executable: false,
+              status: "unrecognized",
+              message: "Read-only query.",
+            },
+            vision_summary: {
+              success: true,
+              model: "YOLO11s",
+              model_status: "ready",
+              image_width: 720,
+              image_height: 1600,
+              preprocess_ms: 8.0,
+              inference_ms: 42.0,
+              postprocess_ms: 4.0,
+              total_ms: 54.0,
+              conf_threshold: 0.25,
+              iou_threshold: 0.45,
+              detections: [
+                {
+                  class_name: "mortar",
+                  class_id: 98,
+                  confidence: 0.6476,
+                  bbox: { x1: 6, y1: 0, x2: 719, y2: 536 },
+                },
+                {
+                  class_name: "skeleton-barrel-evo",
+                  class_id: 125,
+                  confidence: 0.2533,
+                  bbox: { x1: 130, y1: 1373, x2: 707, y2: 1589 },
+                },
+              ],
+              message: "Detected 2 object(s) at conf >= 0.25.",
+            },
+            relevant_detections: [
+              {
+                class_name: "mortar",
+                class_id: 98,
+                detection_confidence: 0.6476,
+                bbox: { x1: 6, y1: 0, x2: 719, y2: 536 },
+                spatial_region: "center (opponent upper arena)",
+                horizontal_side: "center",
+                match_kind: "exact",
+              },
+            ],
+            context_match_status: "matched",
+            ambiguity_status: "clear",
+            command_validation_status: "read_only_query",
+            validation_explanation: "Visually grounded 'mortar' (64.8%).",
+            confirmation_required: true,
+            executable_in_mock_arena: false,
+            execution_mode: "mock_arena",
+            stage_latency_ms: { vision_ms: 42.0, parse_ms: 1.0, fusion_ms: 0.5, total_ms: 43.5 },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+
+    render(<App />);
+
+    // Developer area hides Benchmark by default until toggled
+    expect(screen.queryByRole("tab", { name: /^Benchmark$/i })).not.toBeInTheDocument();
+
+    const uploadInput = await screen.findByLabelText(/Upload Clash Royale Screenshot/i);
+    const file = new File([new Uint8Array(64)], "game_screen_02.png", { type: "image/png" });
+    fireEvent.change(uploadInput, { target: { files: [file] } });
+
+    fireEvent.change(screen.getByLabelText(/Finalized Voice \/ Text Command for Context Fusion/i), {
+      target: { value: "Where is Mortar?" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Analyze Voice \+ Vision Context/i }));
+
+    const fusionSection = await screen.findByRole("region", {
+      name: /Voice and Vision Context Fusion Result/i,
+    });
+    expect(fusionSection).toHaveTextContent("Speech Recognition");
+    expect(fusionSection).toHaveTextContent("Not measured");
+    expect(fusionSection).toHaveTextContent("Object Detection");
+    expect(fusionSection).toHaveTextContent("64.8%");
+    expect(fusionSection).toHaveTextContent("Context Match");
+    expect(fusionSection).toHaveTextContent("matched");
+    expect(fusionSection).toHaveTextContent("Command Validation");
+    expect(fusionSection).toHaveTextContent("read_only_query");
+
+    // Matched highlight & <0.45 uncertain detection marker
+    expect(screen.getAllByText(/^Matched$/i).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(/25\.3% · uncertain/i)).toBeInTheDocument();
+
+    // Switch to Mock Arena: zero bare '--' cells & destroyed tower explanation rendered
+    fireEvent.click(screen.getByRole("tab", { name: /^Mock Arena$/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Enemy Right Princess Tower destroyed/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/^--$/)).not.toBeInTheDocument();
   });
 });

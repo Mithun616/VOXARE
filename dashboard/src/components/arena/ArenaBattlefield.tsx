@@ -77,9 +77,17 @@ export function ArenaBattlefield({
     return validation.isValid ? "zone-valid" : "zone-invalid";
   };
 
-  let statusFooter = isMockMode
-    ? "Mock Arena ready — speak your command to deploy cards."
-    : "Advisory Only — real Clash Royale is read-only and never automated.";
+  const destroyedNotes: string[] = [];
+  if (oppLeftDown) destroyedNotes.push("Enemy Left Princess Tower destroyed");
+  if (oppRightDown) destroyedNotes.push("Enemy Right Princess Tower destroyed");
+
+  let statusFooter = !isMockMode
+    ? "Advisory Only — real Clash Royale is read-only and never automated."
+    : !isLiveMockConnected
+      ? "Mock Arena offline/unclear — displaying static reference hand & towers (connect backend to simulate)."
+      : destroyedNotes.length > 0
+        ? `Mock Arena ready (${destroyedNotes.join(", ")} — destroyed lane opens pocket/King Tower path).`
+        : "Mock Arena ready — speak your command to deploy cards.";
 
   if (executionOutcome) {
     statusFooter = executionOutcome.message;

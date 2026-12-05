@@ -264,19 +264,19 @@ export function CommandValidationPanel({
       <div className="vx-entity-grid" aria-label="Parsed command breakdown">
         <div className="vx-entity-cell">
           <span className="vx-field-label">Card</span>
-          <p className="vx-val-value">{evaluation.hasCommand ? evaluation.cardName : "--"}</p>
+          <p className="vx-val-value">{evaluation.hasCommand ? evaluation.cardName : "Awaiting card"}</p>
         </div>
         <div className="vx-entity-cell">
           <span className="vx-field-label">Action</span>
-          <p className="vx-val-value">{primaryAction ? primaryAction.action : "--"}</p>
+          <p className="vx-val-value">{primaryAction ? primaryAction.action : "Awaiting action"}</p>
         </div>
         <div className="vx-entity-cell">
           <span className="vx-field-label">Lane / Side</span>
-          <p className="vx-val-value">{primaryAction ? primaryAction.target_side : "--"}</p>
+          <p className="vx-val-value">{primaryAction ? primaryAction.target_side : "Unspecified"}</p>
         </div>
         <div className="vx-entity-cell">
           <span className="vx-field-label">Location</span>
-          <p className="vx-val-value">{evaluation.hasCommand ? evaluation.targetLabel : "--"}</p>
+          <p className="vx-val-value">{evaluation.hasCommand ? evaluation.targetLabel : "Awaiting target"}</p>
         </div>
       </div>
 
@@ -318,9 +318,9 @@ export function CommandValidationPanel({
           </p>
           {(asrLatencyMs !== null || parseLatencyMs !== null || arenaStepLatency !== null) && (
             <p className="vx-latency-strip" aria-label="Per-stage pipeline latency">
-              Latency — ASR: {asrLatencyMs !== null ? `${asrLatencyMs.toFixed(0)} ms` : "--"} •{" "}
-              Parse: {parseLatencyMs !== null ? `${parseLatencyMs.toFixed(1)} ms` : "--"} •{" "}
-              Validate &amp; Arena: {arenaStepLatency !== null ? `${arenaStepLatency.toFixed(1)} ms` : "--"}
+              Latency — ASR: {asrLatencyMs !== null ? `${asrLatencyMs.toFixed(0)} ms` : "Not run"} •{" "}
+              Parse: {parseLatencyMs !== null ? `${parseLatencyMs.toFixed(1)} ms` : "Not run"} •{" "}
+              Validate &amp; Arena: {arenaStepLatency !== null ? `${arenaStepLatency.toFixed(1)} ms` : "Pending confirm"}
             </p>
           )}
           {pipelineError && (
