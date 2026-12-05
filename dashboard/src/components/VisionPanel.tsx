@@ -12,6 +12,19 @@ import type {
 } from "../types/dashboard";
 import { WebSpeechSession } from "../utils/webSpeechRecognizer";
 
+/** Format an HTTP error from Vision/Fusion endpoints with actionable 404 guidance. */
+export function formatVisionHttpError(
+  endpoint: string,
+  status: number,
+  payloadMessage?: string | null
+): string {
+  if (status === 404) {
+    return `HTTP 404 — ${endpoint} route is missing on this backend. Start the current project backend from .venv on port 8001.`;
+  }
+  const detail = payloadMessage?.trim();
+  return detail ? `HTTP ${status} — ${detail}` : `HTTP ${status} — ${endpoint} request failed.`;
+}
+
 interface VisionPanelProps {
   backendStatus: BackendStatus;
   visionStatus: YoloModelStatusResponse | null;
@@ -152,7 +165,11 @@ export function VisionPanel({
 
       if (!res.ok) {
         throw new Error(
-          payload?.message || payload?.detail || `YOLO detection failed (HTTP ${res.status}).`
+          formatVisionHttpError(
+            "/api/vision/detect-cards",
+            res.status,
+            payload?.message || payload?.detail
+          )
         );
       }
       if (!payload) {
@@ -213,7 +230,11 @@ export function VisionPanel({
 
       if (!res.ok) {
         throw new Error(
-          payload?.message || payload?.detail || `Context fusion failed (HTTP ${res.status}).`
+          formatVisionHttpError(
+            "/api/fusion/analyze",
+            res.status,
+            payload?.message || payload?.detail
+          )
         );
       }
       if (!payload) {

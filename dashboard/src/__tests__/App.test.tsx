@@ -1495,4 +1495,221 @@ describe("VOXARE Companion Dashboard", () => {
     });
     expect(screen.getAllByText(/Executed inside Mock Arena/i).length).toBeGreaterThanOrEqual(1);
   });
+
+  it("reports HTTP 404 on /api/vision/status instead of remaining stuck in Checking model, and recovers on refresh", async () => {
+    let visionStatusAvailable = false;
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/health") || url.endsWith("/api/speech/engines") || url.endsWith("/api/arena/state")) {
+        return createMockFetch({ arenaElixir: 8 })(input);
+      }
+      if (url.endsWith("/api/vision/status")) {
+        if (!visionStatusAvailable) {
+          return new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 });
+        }
+        return new Response(
+          JSON.stringify({
+            available: true,
+            model: "YOLO11s",
+            model_path: "models/yolo/best.onnx",
+            provider: "CPUExecutionProvider",
+            num_classes: 155,
+            input_size: [640, 640],
+            message: "YOLO11s ONNX ready (CPUExecutionProvider, 155 classes, 640x640).",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+
+    render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /Vision \(YOLO11s\)/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Unavailable: HTTP 404 — \/api\/vision\/status route is missing/i)
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/Checking model\.\.\./i)).not.toBeInTheDocument();
+    expect(screen.getByText(/\.venv/i)).toBeInTheDocument();
+
+    visionStatusAvailable = true;
+    fireEvent.click(screen.getByRole("button", { name: /Dashboard settings/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Refresh backend health check/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Ready \(CPUExecutionProvider · 155 classes\)/i)).toBeInTheDocument();
+    });
+  });
+
+  it("shows actionable .venv errors for HTTP 404 on detect-cards and fusion/analyze while keeping empty detections distinct", async () => {
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: vi.fn(() => "blob:mock-404-screen"),
+      revokeObjectURL: vi.fn(),
+    });
+
+    let detectMode: "not_found" | "empty" | "mortar" = "not_found";
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/health") || url.endsWith("/api/speech/engines") || url.endsWith("/api/arena/state")) {
+        return createMockFetch({ arenaElixir: 8 })(input);
+      }
+      if (url.endsWith("/api/vision/status")) {
+        return new Response(
+          JSON.stringify({
+            available: true,
+            model: "YOLO11s",
+            model_path: "models/yolo/best.onnx",
+            provider: "CPUExecutionProvider",
+            num_classes: 155,
+            input_size: [640, 640],
+            message: "YOLO11s ONNX ready.",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/api/vision/detect-cards")) {
+        if (detectMode === "not_found") {
+          return new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 });
+        }
+        return new Response(
+          JSON.stringify({
+            success: true,
+            model: "YOLO11s",
+            model_status: "ready",
+            image_width: 720,
+            image_height: 1600,
+            preprocess_ms: 8.0,
+            inference_ms: 48.0,
+            postprocess_ms: 4.0,
+            total_ms: 60.0,
+            conf_threshold: 0.25,
+            iou_threshold: 0.45,
+            detections:
+              detectMode === "empty"
+                ? []
+                : [
+                    {
+                      class_name: "mortar",
+                      class_id: 98,
+                      confidence: 0.6476,
+                      bbox: { x1: 6, y1: 0, x2: 719, y2: 536 },
+                    },
+                  ],
+            message:
+              detectMode === "empty"
+                ? "No objects detected above confidence threshold (0.25)."
+                : "Detected 1 object(s) at conf >= 0.25.",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/fusion/analyze")) {
+        return new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+
+    render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /Vision \(YOLO11s\)/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Ready \(CPUExecutionProvider · 155 classes\)/i)).toBeInTheDocument();
+    });
+
+    const uploadInput = screen.getByLabelText(/Upload Clash Royale Screenshot/i);
+    const file = new File([new Uint8Array(64)], "game_screen_02.png", { type: "image/png" });
+    fireEvent.change(uploadInput, { target: { files: [file] } });
+
+    const runBtn = screen.getByRole("button", { name: /Run Detection/i });
+    fireEvent.click(runBtn);
+
+    await waitFor(() => {
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(/HTTP 404/i);
+      expect(alert).toHaveTextContent(/\/api\/vision\/detect-cards route is missing/i);
+      expect(alert).toHaveTextContent(/\.venv/i);
+    });
+
+    // Empty successful detection clears error banner and renders neutral status box
+    detectMode = "empty";
+    fireEvent.click(runBtn);
+    await waitFor(() => {
+      expect(screen.getByText(/No objects detected above confidence threshold/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    // Successful Mortar detection still renders properly
+    detectMode = "mortar";
+    fireEvent.click(runBtn);
+    await waitFor(() => {
+      expect(screen.getByRole("list", { name: /Detected classes/i })).toHaveTextContent("mortar");
+    });
+    expect(screen.getByText("64.8%")).toBeInTheDocument();
+
+    // Fusion 404 shows actionable .venv route error
+    fireEvent.change(screen.getByLabelText(/Finalized Voice \/ Text Command for Context Fusion/i), {
+      target: { value: "Where is Mortar?" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Analyze Voice \+ Vision Context/i }));
+
+    await waitFor(() => {
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(/HTTP 404/i);
+      expect(alert).toHaveTextContent(/\/api\/fusion\/analyze route is missing/i);
+      expect(alert).toHaveTextContent(/\.venv/i);
+    });
+  });
+
+  it("shows Checking model while vision status is loading and transitions to Ready on response", async () => {
+    let resolveVision!: (res: Response) => void;
+    const visionPromise = new Promise<Response>((resolve) => {
+      resolveVision = resolve;
+    });
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/health") || url.endsWith("/api/speech/engines") || url.endsWith("/api/arena/state")) {
+        return createMockFetch({ arenaElixir: 8 })(input);
+      }
+      if (url.endsWith("/api/vision/status")) {
+        return visionPromise;
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+
+    render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: /Vision \(YOLO11s\)/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Checking model...")).toBeInTheDocument();
+    });
+
+    resolveVision(
+      new Response(
+        JSON.stringify({
+          available: true,
+          model: "YOLO11s",
+          model_path: "models/yolo/best.onnx",
+          provider: "CPUExecutionProvider",
+          num_classes: 155,
+          input_size: [640, 640],
+          message: "YOLO11s ONNX ready.",
+        }),
+        { status: 200 }
+      )
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Ready \(CPUExecutionProvider · 155 classes\)/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Checking model...")).not.toBeInTheDocument();
+  });
 });

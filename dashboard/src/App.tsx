@@ -4,7 +4,7 @@ import { BenchmarkView } from "./components/BenchmarkView";
 import { CommandValidationPanel } from "./components/CommandValidationPanel";
 import { Header } from "./components/Header";
 import { MockArenaStage } from "./components/MockArenaStage";
-import { VisionPanel } from "./components/VisionPanel";
+import { VisionPanel, formatVisionHttpError } from "./components/VisionPanel";
 import { VoiceCommandPanel } from "./components/VoiceCommandPanel";
 import {
   BATTLEFIELD_REFERENCE_REGIONS,
@@ -244,9 +244,36 @@ export function App() {
           const arenaPayload = (await arenaRes.json()) as MockArenaState;
           setArenaState(arenaPayload);
         }
-        if (visionRes?.ok) {
-          const visionPayload = (await visionRes.json()) as YoloModelStatusResponse;
-          setVisionStatus(visionPayload);
+        let visionErrorMessage: string | null = null;
+        if (!visionRes) {
+          visionErrorMessage = "Request failed — unable to reach /api/vision/status.";
+        } else if (!visionRes.ok) {
+          const errPayload = (await visionRes.json().catch(() => null)) as
+            | { message?: string; detail?: string }
+            | null;
+          visionErrorMessage = formatVisionHttpError(
+            "/api/vision/status",
+            visionRes.status,
+            errPayload?.message || errPayload?.detail
+          );
+        } else {
+          try {
+            const visionPayload = (await visionRes.json()) as YoloModelStatusResponse;
+            setVisionStatus(visionPayload);
+          } catch {
+            visionErrorMessage = "Invalid JSON received from /api/vision/status.";
+          }
+        }
+        if (visionErrorMessage !== null) {
+          setVisionStatus({
+            available: false,
+            model: "YOLO11s",
+            model_path: "models/yolo/best.onnx",
+            provider: "unknown",
+            num_classes: null,
+            input_size: [640, 640],
+            message: visionErrorMessage,
+          });
         }
 
         if (logResult) {
@@ -256,6 +283,7 @@ export function App() {
         setBackendStatus("disconnected");
         setHealthInfo(null);
         setEnginesInfo(null);
+        setVisionStatus(null);
         setLastChecked(currentTimeString());
         if (logResult) {
           appendEvent("system", "Backend /health unreachable (Disconnected).");
