@@ -551,7 +551,7 @@ describe("VOXARE Companion Dashboard", () => {
     });
   });
 
-  it("defaults to Web Speech en-IN when supported, shows interim without executing, parses final once, and falls back offline on network error", async () => {
+  it("defaults to Web Speech en-US when supported, shows interim without executing, parses final once, and falls back offline on network error", async () => {
     interface FakeRecognitionInstance {
       lang: string;
       onresult: ((e: unknown) => void) | null;
@@ -677,11 +677,11 @@ describe("VOXARE Companion Dashboard", () => {
     const engineSelect = await screen.findByLabelText(/Speech recognition engine/i);
     const localeSelect = await screen.findByLabelText(/Web Speech accent language/i);
     expect(engineSelect).toHaveValue("web-speech");
-    expect(localeSelect).toHaveValue("en-IN");
+    expect(localeSelect).toHaveValue("en-US");
 
-    // Start en-IN speech recognition
+    // Start en-US speech recognition
     fireEvent.click(screen.getByRole("button", { name: /Start microphone recording/i }));
-    expect(recorderRef.current?.lang).toBe("en-IN");
+    expect(recorderRef.current?.lang).toBe("en-US");
 
     // Interim transcript updates UI without calling parser or execute
     recorderRef.current?.onresult?.({
@@ -1482,7 +1482,7 @@ describe("VOXARE Companion Dashboard", () => {
     fireEvent.change(uploadInput, { target: { files: [file] } });
 
     // Start speaking in Vision panel: interim stays display-only and NEVER triggers /api/fusion/analyze
-    fireEvent.click(screen.getByRole("button", { name: /Speak \(en-IN\)/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Speak \(en-US\)/i }));
     fusionRecRef.current?.onresult?.({
       resultIndex: 0,
       results: [{ isFinal: false, 0: { transcript: "play giant" } }],
@@ -1823,5 +1823,107 @@ describe("VOXARE Companion Dashboard", () => {
     fireEvent.click(refreshBtn);
     const pillReady = await screen.findByText(/Connected · Vision Ready/i);
     expect(pillReady.closest(".vx-health-pill")).toHaveClass("status-connected");
+  });
+
+  it("shows a non-alarming notice with one-click fallbacks when en-IN on-device pack is unavailable", async () => {
+    class OnDeviceMissingPackRec {
+      static available = vi.fn(async ({ langs }: { langs: string[] }) =>
+        langs.includes("en-IN") ? "unavailable" : "available"
+      );
+      lang = "en-US";
+      interimResults = true;
+      continuous = true;
+      maxAlternatives = 3;
+      processLocally = false;
+      phrases: unknown[] = [];
+      onresult: ((e: unknown) => void) | null = null;
+      onerror: ((e: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      start() {}
+      stop() {}
+      abort() {}
+    }
+
+    vi.stubGlobal("SpeechRecognition", OnDeviceMissingPackRec);
+    vi.stubGlobal("SpeechRecognitionPhrase", class { constructor(public phrase: string, public boost?: number) {} });
+    vi.stubGlobal("fetch", createMockFetch({ arenaElixir: 8 }));
+
+    render(<App />);
+    const localeSelect = await screen.findByLabelText(/Web Speech accent language/i);
+    fireEvent.change(localeSelect, { target: { value: "en-IN" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /Start microphone recording/i }));
+
+    const notice = await screen.findByText(/On-device speech pack for en-IN isn't available/i);
+    expect(notice.closest("[role='status']")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Switch to Web Speech \(en-US\)/i }));
+    await waitFor(() => {
+      expect(localeSelect).toHaveValue("en-US");
+    });
+  });
+
+  it("keeps typed command fallback visible, routes typed input to parser, and toggles sound mute", async () => {
+    const calledUrls: string[] = [];
+    const baseFetch = createMockFetch({ arenaElixir: 8 });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        calledUrls.push(url);
+        if (url.endsWith("/api/commands/parse")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { transcript?: string };
+          return new Response(
+            JSON.stringify({
+              original_transcript: body.transcript ?? "",
+              proposed_transcript: "play mortar at left bridge",
+              suggested_interpretation: "play mortar at left bridge",
+              actions: [
+                {
+                  action: "deploy",
+                  card: "Mortar",
+                  target_type: "bridge",
+                  target_side: "left",
+                  target_phrase: "left bridge",
+                  confidence: 0.95,
+                  notes: "Parsed.",
+                },
+              ],
+              corrections: [
+                {
+                  original_phrase: "mortor",
+                  proposed_phrase: "mortar",
+                  reason: "Did you mean Mortar?",
+                  ambiguous: false,
+                },
+              ],
+              asr_confidence: null,
+              confirmation_required: true,
+              executable: false,
+              status: "needs_confirmation",
+              message: "Confirm suggestion before accepting command.",
+            }),
+            { status: 200 }
+          );
+        }
+        return baseFetch(input);
+      })
+    );
+
+    render(<App />);
+    const typedInput = await screen.findByLabelText(/Typed Command Fallback/i);
+    fireEvent.change(typedInput, { target: { value: "Play mortor at left bridge" } });
+    fireEvent.click(screen.getByRole("button", { name: /Submit Typed/i }));
+
+    await waitFor(() => {
+      expect(calledUrls.filter((u) => u.endsWith("/api/commands/parse"))).toHaveLength(1);
+    });
+    expect(await screen.findByText(/Did you mean Mortar\?/i)).toBeInTheDocument();
+
+    const soundBtn = screen.getByRole("button", { name: /Mute sound feedback/i });
+    expect(soundBtn).toHaveTextContent("Sound: On");
+    fireEvent.click(soundBtn);
+    expect(screen.getByRole("button", { name: /Unmute sound feedback/i })).toHaveTextContent("Sound: Muted");
   });
 });

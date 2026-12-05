@@ -5,8 +5,9 @@ original recognized transcript, and requires confirmation whenever a correction
 is proposed or an instruction is ambiguous.
 """
 
+import difflib
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from backend.models.commands import (
     CommandActionType,
@@ -47,6 +48,33 @@ CARD_ALIASES: Dict[str, str] = {
     "tombstone": "Tombstone",
     "goblins": "Goblins",
     "zap": "Zap",
+    "mortar": "Mortar",
+    "ice spirit": "Ice Spirit",
+    "goblin gang": "Goblin Gang",
+    "skeleton barrel": "Skeleton Barrel",
+    "the log": "The Log",
+    "royal giant": "Royal Giant",
+    "electro wizard": "Electro Wizard",
+    "bandit": "Bandit",
+    "lumberjack": "Lumberjack",
+    "dark prince": "Dark Prince",
+    "mega knight": "Mega Knight",
+    "x-bow": "X-Bow",
+    "tesla": "Tesla",
+    "inferno tower": "Inferno Tower",
+    "mirror": "Mirror",
+    "rocket": "Rocket",
+    "poison": "Poison",
+    "tornado": "Tornado",
+    "freeze": "Freeze",
+    "graveyard": "Graveyard",
+    "rage": "Rage",
+    "miner": "Miner",
+    "sparky": "Sparky",
+    "bowler": "Bowler",
+    "princess": "Princess",
+    "dart goblin": "Dart Goblin",
+    "bats": "Bats",
 }
 
 DEPLOYMENT_VERBS: Tuple[str, ...] = (
@@ -146,7 +174,27 @@ _SAFE_CORRECTION_RULES: List[Tuple[str, str, str]] = [
     (
         r"\b(play|deploy|drop|place|use|put|send)\s+night\b",
         r"\1 knight",
-        "Homophone 'night' following deployment verb likely refers to 'Knight'.",
+        "Did you mean Knight? Homophone 'night' following deployment verb likely refers to 'Knight'.",
+    ),
+    (
+        r"\bmore\s+tar\b",
+        "mortar",
+        "Did you mean Mortar? Phonetic phrase 'more tar' matches card 'Mortar'.",
+    ),
+    (
+        r"\bmortor\b",
+        "mortar",
+        "Did you mean Mortar? Spelling/ASR variant 'mortor' matches card 'Mortar'.",
+    ),
+    (
+        r"\bgaint\b",
+        "giant",
+        "Did you mean Giant? Spelling variant 'gaint' matches card 'Giant'.",
+    ),
+    (
+        r"\bknite\b",
+        "knight",
+        "Did you mean Knight? Spelling variant 'knite' matches card 'Knight'.",
     ),
 ]
 
@@ -195,6 +243,99 @@ def _strip_filler_words(text: str) -> str:
     return _normalize_whitespace(cleaned)
 
 
+_NON_CARD_STOPWORDS: Set[str] = {
+    *DEPLOYMENT_VERBS,
+    "save",
+    "hold",
+    "wait",
+    "elixir",
+    "left",
+    "right",
+    "center",
+    "middle",
+    "bridge",
+    "lane",
+    "tower",
+    "princess",
+    "king",
+    "behind",
+    "front",
+    "near",
+    "onto",
+    "into",
+    "from",
+    "with",
+    "that",
+    "this",
+    "there",
+    "where",
+    "which",
+    "what",
+    "about",
+    "around",
+    "something",
+    "nothing",
+    "someone",
+    "anyone",
+    "blood",
+    "goblin",
+    "skeleton",
+    "ball",
+    "card",
+    "cards",
+    "unit",
+    "units",
+    "troop",
+    "enemy",
+    "arena",
+    "battle",
+    "deploying",
+    "playing",
+    "dropping",
+    "placing",
+    "using",
+}
+
+
+def _propose_fuzzy_card_suggestions(
+    working: str,
+    corrections: List[TranscriptCorrection],
+) -> Tuple[str, List[TranscriptCorrection]]:
+    """Suggest closest Clash Royale card names for misheard single tokens without auto-executing."""
+    if corrections or extract_card_from_text(working) is not None:
+        return working, corrections
+
+    single_aliases = [
+        alias
+        for alias in CARD_ALIASES
+        if " " not in alias and "." not in alias and "-" not in alias
+    ]
+    updated = working
+    proposed_corrections = list(corrections)
+
+    for match in re.finditer(r"\b([a-z]{5,})\b", working):
+        token = match.group(1).lower()
+        if token in _NON_CARD_STOPWORDS or token in CARD_ALIASES:
+            continue
+        matches = difflib.get_close_matches(token, single_aliases, n=1, cutoff=0.80)
+        if not matches:
+            continue
+        best_alias = matches[0]
+        canonical = CARD_ALIASES[best_alias]
+        updated = re.sub(rf"\b{re.escape(token)}\b", best_alias, updated, count=1)
+        proposed_corrections.append(
+            TranscriptCorrection(
+                original_phrase=token,
+                proposed_phrase=best_alias,
+                reason=f"Did you mean {canonical}? Fuzzy match for '{token}' (requires confirmation).",
+                ambiguous=False,
+            )
+        )
+        break
+
+    return updated, proposed_corrections
+
+
 def apply_safe_transcript_corrections(
     original_transcript: str,
 ) -> Tuple[str, List[TranscriptCorrection]]:
@@ -231,6 +372,7 @@ def apply_safe_transcript_corrections(
                     )
                 )
 
+    working, corrections = _propose_fuzzy_card_suggestions(working, corrections)
     return _normalize_whitespace(working), corrections
 
 

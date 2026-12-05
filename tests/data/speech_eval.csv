@@ -1,0 +1,11 @@
+id,ground_truth,expected_action,expected_card,expected_target,notes
+sp_01,Play Fireball near the left bridge,deploy,Fireball,left bridge,Clear deployment spell command
+sp_02,Play Giant at left bridge,deploy,Giant,left bridge,Demo arena troop command
+sp_03,Drop Valkyrie in the middle,deploy,Valkyrie,middle,Center placement command
+sp_04,Deploy Knight in the left lane,deploy,Knight,left lane,Left lane defense command
+sp_05,Place Archers behind the king tower,deploy,Archers,king tower,Behind king tower placement
+sp_06,Save some elixir,save_elixir,,unknown,Elixir hold command
+sp_07,Where is Mortar?,locate,Mortar,unknown,Read-only vision query
+sp_08,Play Arrows at the right bridge,deploy,Arrows,right bridge,Right bridge spell command
+sp_09,Drop Mini Pekka in the right lane,deploy,Mini P.E.K.K.A,right lane,Multi-word card name command
+sp_10,Play Fireball at the bridge,deploy,Fireball,bridge,Expected ambiguous missing side

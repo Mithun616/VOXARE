@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type {
   BackendStatus,
   BiasingStatus,
@@ -29,6 +30,8 @@ interface VoiceCommandPanelProps {
   interimText: string;
   recognizedText: string;
   errorMessage: string | null;
+  speechNotice: string | null;
+  soundMuted: boolean;
   parserError: ParserErrorInfo | null;
   canFallbackOffline: boolean;
   micSignalDbfs: number | null;
@@ -46,6 +49,9 @@ interface VoiceCommandPanelProps {
   onSelectedMicChange: (deviceId: string) => void;
   onRefreshMics: () => void;
   onFallbackToOffline: () => void;
+  onFallbackToEnUs: () => void;
+  onToggleSoundMute: () => void;
+  onSubmitTypedCommand: (text: string) => void;
   onStartRecording: () => void;
   onStopRecording: () => void;
 }
@@ -78,6 +84,8 @@ export function VoiceCommandPanel({
   interimText,
   recognizedText,
   errorMessage,
+  speechNotice,
+  soundMuted,
   parserError,
   canFallbackOffline,
   micSignalDbfs,
@@ -95,9 +103,13 @@ export function VoiceCommandPanel({
   onSelectedMicChange,
   onRefreshMics,
   onFallbackToOffline,
+  onFallbackToEnUs,
+  onToggleSoundMute,
+  onSubmitTypedCommand,
   onStartRecording,
   onStopRecording,
 }: VoiceCommandPanelProps) {
+  const [typedDraft, setTypedDraft] = useState("");
   const isListening = captureState === "listening";
   const isProcessing = captureState === "processing";
 
@@ -144,9 +156,20 @@ export function VoiceCommandPanel({
         <h2 id="vx-voice-heading" className="vx-section-title">
           Voice Assistant
         </h2>
-        <span className={`vx-state-chip state-${captureState}`} role="status" aria-live="polite">
-          {stateLabel}
-        </span>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <button
+            type="button"
+            className="vx-inline-action-btn"
+            onClick={onToggleSoundMute}
+            aria-pressed={soundMuted}
+            aria-label={soundMuted ? "Unmute sound feedback" : "Mute sound feedback"}
+          >
+            {soundMuted ? "Sound: Muted" : "Sound: On"}
+          </button>
+          <span className={`vx-state-chip state-${captureState}`} role="status" aria-live="polite">
+            {stateLabel}
+          </span>
+        </div>
       </div>
 
       <div className="vx-mic-hero">
@@ -224,6 +247,56 @@ export function VoiceCommandPanel({
         </p>
       </div>
 
+      <form
+        className="vx-typed-fallback-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const cleaned = typedDraft.trim();
+          if (!cleaned) return;
+          onSubmitTypedCommand(cleaned);
+          setTypedDraft("");
+        }}
+      >
+        <label className="vx-field-label" htmlFor="vx-typed-command">
+          Typed Command Fallback
+        </label>
+        <div className="vx-engine-select-row">
+          <input
+            id="vx-typed-command"
+            type="text"
+            className="vx-text-input"
+            value={typedDraft}
+            onChange={(e) => setTypedDraft(e.target.value)}
+            placeholder='Type command (e.g. "Play Giant at left bridge")'
+            disabled={isListening || isProcessing}
+            maxLength={500}
+          />
+          <button
+            type="submit"
+            className="vx-reset-btn"
+            disabled={isListening || isProcessing || !typedDraft.trim()}
+          >
+            Submit Typed
+          </button>
+        </div>
+      </form>
+
+      {speechNotice && (
+        <div className="vx-info-banner" role="status">
+          <div>{speechNotice}</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
+            <button type="button" className="vx-inline-action-btn" onClick={onFallbackToEnUs}>
+              Switch to Web Speech (en-US)
+            </button>
+            {canFallbackOffline && (
+              <button type="button" className="vx-inline-action-btn" onClick={onFallbackToOffline}>
+                Switch to Offline Engine
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {parserError && (
         <div className="vx-error-banner" role="alert">
           <div>{parserError.friendly}</div>
@@ -300,8 +373,8 @@ export function VoiceCommandPanel({
                   onChange={(e) => onSpeechLocaleChange(e.target.value as SpeechLocaleChoice)}
                   disabled={isListening || isProcessing}
                 >
+                  <option value="en-US">en-US (Default)</option>
                   <option value="en-IN">en-IN</option>
-                  <option value="en-US">en-US</option>
                 </select>
               )}
             </div>

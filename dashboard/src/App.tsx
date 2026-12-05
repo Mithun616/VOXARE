@@ -50,6 +50,7 @@ import {
   isProcessLocallySupported,
   isWebSpeechSupported,
 } from "./utils/webSpeechRecognizer";
+import { playFeedbackTone } from "./utils/audioFeedback";
 
 function currentTimeString(): string {
   return new Date().toLocaleTimeString("en-GB", { hour12: false });
@@ -90,7 +91,7 @@ export function App() {
   const [engineChoice, setEngineChoice] = useState<TranscribeEngineChoice>(() =>
     webSpeechSupported ? "web-speech" : "auto"
   );
-  const [speechLocale, setSpeechLocale] = useState<SpeechLocaleChoice>("en-IN");
+  const [speechLocale, setSpeechLocale] = useState<SpeechLocaleChoice>("en-US");
   const [speechMode, setSpeechMode] = useState<SpeechRecognitionMode>(() =>
     supportsOnDeviceBiasing ? "on-device-preferred" : "server-default"
   );
@@ -134,8 +135,10 @@ export function App() {
   const [humanEvalRuns, setHumanEvalRuns] = useState<HumanEvalLocaleRun[]>([]);
 
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [speechNotice, setSpeechNotice] = useState<string | null>(null);
   const [parserError, setParserError] = useState<ParserErrorInfo | null>(null);
   const [canFallbackOffline, setCanFallbackOffline] = useState<boolean>(false);
+  const [soundMuted, setSoundMuted] = useState<boolean>(false);
   const [transcriptionDurationMs, setTranscriptionDurationMs] = useState<number | null>(null);
   const [audioDurationSeconds, setAudioDurationSeconds] = useState<number | null>(null);
 
@@ -646,6 +649,16 @@ export function App() {
       onError: (code, message, fallbackFlag) => {
         webSpeechRef.current = null;
         setInterimText("");
+        if (code === "language-not-supported") {
+          setCaptureState("idle");
+          setVoiceError(null);
+          setSpeechNotice(
+            `On-device speech pack for ${lockedLocale} isn't available in this browser. You can switch to Web Speech (en-US) or an offline engine with one click.`
+          );
+          setCanFallbackOffline(fallbackFlag);
+          appendEvent("voice", `Web Speech locale fallback notice (${lockedLocale}): ${message}`);
+          return;
+        }
         setCaptureState("error");
         setVoiceError(message);
         setCanFallbackOffline(fallbackFlag);
@@ -675,6 +688,7 @@ export function App() {
   const handleStartRecording = async () => {
     if (captureState === "listening" || captureState === "processing") return;
     setVoiceError(null);
+    setSpeechNotice(null);
     setParserError(null);
     setRecoveryAnnouncement(null);
     setCanFallbackOffline(false);
@@ -872,9 +886,44 @@ export function App() {
   const handleFallbackToOffline = () => {
     setEngineChoice("auto");
     setVoiceError(null);
+    setSpeechNotice(null);
     setCanFallbackOffline(false);
     setCaptureState("idle");
     appendEvent("system", "Switched speech recognition to Auto Offline (Faster-Whisper → Vosk fallback).");
+  };
+
+  const handleFallbackToEnUs = () => {
+    setEngineChoice("web-speech");
+    setSpeechLocale("en-US");
+    setVoiceError(null);
+    setSpeechNotice(null);
+    setCanFallbackOffline(false);
+    setCaptureState("idle");
+    appendEvent("system", "Switched Web Speech locale to en-US.");
+  };
+
+  const handleTypedCommandSubmit = async (typedText: string) => {
+    const cleaned = typedText.trim();
+    if (!cleaned || captureState === "listening" || captureState === "processing") return;
+    setVoiceError(null);
+    setSpeechNotice(null);
+    setParserError(null);
+    setInterimText("");
+    setAlternatives([]);
+    setActiveEngineName("typed-command");
+    setAsrConfidence(null);
+    setTranscriptionDurationMs(0);
+    setAudioDurationSeconds(0);
+    setRecognizedText(cleaned);
+    setCaptureState("processing");
+    appendEvent("voice", `Typed fallback command submitted: "${cleaned}"`);
+    try {
+      const parsed = await parseTranscriptWithBackend(cleaned, null);
+      appendEvent("validation", `Parser status: ${parsed.status} (${parsed.actions.length} action).`);
+      setCaptureState("idle");
+    } catch (err) {
+      handleParserFailure(err);
+    }
   };
 
   const handleSelectScenario = (scenarioId: string) => {
@@ -885,6 +934,7 @@ export function App() {
   };
 
   const handleConfirmCorrection = () => {
+    playFeedbackTone("success", soundMuted);
     setCorrectionConfirmed(true);
     const chosen =
       parsedCommand?.suggested_interpretation ??
@@ -942,6 +992,7 @@ export function App() {
   };
 
   const handleRejectCommand = () => {
+    playFeedbackTone("error", soundMuted);
     setParsedCommand(null);
     setExecutionOutcome(null);
     setConfirmedCommand(null);
@@ -1022,6 +1073,8 @@ export function App() {
                   interimText={interimText}
                   recognizedText={recognizedText}
                   errorMessage={voiceError}
+                  speechNotice={speechNotice}
+                  soundMuted={soundMuted}
                   parserError={parserError}
                   canFallbackOffline={canFallbackOffline}
                   micSignalDbfs={micSignalDbfs}
@@ -1039,6 +1092,9 @@ export function App() {
                   onSelectedMicChange={setSelectedMicId}
                   onRefreshMics={() => void refreshMicDevices()}
                   onFallbackToOffline={handleFallbackToOffline}
+                  onFallbackToEnUs={handleFallbackToEnUs}
+                  onToggleSoundMute={() => setSoundMuted((prev) => !prev)}
+                  onSubmitTypedCommand={(text) => void handleTypedCommandSubmit(text)}
                   onStartRecording={() => void handleStartRecording()}
                   onStopRecording={() => void handleStopRecording()}
                 />

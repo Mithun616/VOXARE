@@ -153,3 +153,30 @@ def test_raw_transcript_and_suggested_interpretation_stay_separate() -> None:
     assert res_no_card.suggested_interpretation is None
     assert res_no_card.confirmation_required is True
     assert res_no_card.executable is False
+
+
+def test_card_name_suggestion_layer_suggests_without_mutating_verb_or_location() -> None:
+    """Fuzzy/phonetic card matches propose confirmation only and keep verb/location intact."""
+    cases = [
+        ("Play mortor at left bridge", "Mortar", "play mortar at left bridge", "left bridge"),
+        ("Drop more tar in the middle", "Mortar", "drop mortar in the middle", "middle"),
+        ("Deploy gaint in the right lane", "Giant", "deploy giant in the right lane", "right lane"),
+        ("Play firebal at left bridge", "Fireball", "play fireball at left bridge", "left bridge"),
+    ]
+    for raw, exp_card, exp_proposed, exp_target in cases:
+        res = parse_gaming_command(raw)
+        assert res.original_transcript == raw
+        assert res.proposed_transcript == exp_proposed
+        assert res.confirmation_required is True
+        assert res.executable is False
+        assert res.status == ParsingStatus.NEEDS_CONFIRMATION
+        assert len(res.corrections) == 1
+        assert f"Did you mean {exp_card}?" in res.corrections[0].reason
+        assert res.actions[0].card == exp_card
+        assert res.actions[0].target_phrase == exp_target
+
+    # Valid exact card command ("Play Giant at left bridge") remains directly parsed
+    exact = parse_gaming_command("Play Giant at left bridge")
+    assert exact.status == ParsingStatus.PARSED
+    assert exact.actions[0].card == "Giant"
+    assert exact.actions[0].target_phrase == "left bridge"
