@@ -51,6 +51,7 @@ import type {
   YoloModelStatusResponse,
 } from "../types/dashboard";
 import { WebSpeechSession } from "../utils/webSpeechRecognizer";
+import { LiveGamePanel } from "./LiveGamePanel";
 
 /** Format an HTTP error from Vision/Fusion endpoints with actionable 404 guidance. */
 export function formatVisionHttpError(
@@ -864,6 +865,14 @@ export function VisionPanel({
           )}
         </section>
       )}
+
+      <LiveGamePanel
+        backendStatus={backendStatus}
+        webSpeechSupported={webSpeechSupported}
+        speechLocale={speechLocale}
+        speechMode={speechMode}
+        onLogEvent={onLogEvent}
+      />
     </section>
   );
 }

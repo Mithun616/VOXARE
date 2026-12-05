@@ -1,0 +1,21 @@
+{
+  "target_url": "https://webroyale.dev/",
+  "calibrated": false,
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "regions": {
+    "slot_1": null,
+    "slot_2": null,
+    "slot_3": null,
+    "slot_4": null,
+    "left_bridge": null,
+    "right_bridge": null,
+    "middle": null,
+    "left_lane": null,
+    "right_lane": null
+  },
+  "elixir_bar": null,
+  "note": "Uncalibrated placeholder. Run `.venv\\Scripts\\python.exe scripts/calibrate_coords.py` to record real viewport coordinates."
+}

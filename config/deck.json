@@ -1,0 +1,9 @@
+{
+  "slots": {
+    "slot_1": "Arrows",
+    "slot_2": "Giant",
+    "slot_3": "Fireball",
+    "slot_4": "Knight"
+  },
+  "note": "Default hand slot-to-card mapping. YOLO >= 0.45 hand crop detections appear as suggestions only."
+}

@@ -73,5 +73,26 @@ class Settings:
     speech_timeout_seconds: float = float(os.getenv("VOXARE_SPEECH_TIMEOUT_SECONDS", "25.0"))
     max_state_age_ms: int = int(os.getenv("VOXARE_MAX_STATE_AGE_MS", "5000"))
 
+    # Live browser fan-game integration (https://webroyale.dev/, Training Camp only)
+    real_control_enabled_default: bool = (
+        os.getenv("REAL_CONTROL_ENABLED", "false").strip().lower() == "true"
+    )
+    webroyale_url: str = os.getenv("VOXARE_WEBROYALE_URL", "https://webroyale.dev/")
+    webroyale_coords_path: Path = Path(
+        os.getenv(
+            "VOXARE_WEBROYALE_COORDS_PATH",
+            str(PROJECT_ROOT / "config" / "webroyale_coords.json"),
+        )
+    )
+    webroyale_deck_path: Path = Path(
+        os.getenv(
+            "VOXARE_WEBROYALE_DECK_PATH",
+            str(PROJECT_ROOT / "config" / "deck.json"),
+        )
+    )
+    game_click_cooldown_seconds: float = float(
+        os.getenv("VOXARE_GAME_CLICK_COOLDOWN_SECONDS", "0.8")
+    )
+
 
 settings = Settings()

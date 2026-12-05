@@ -355,3 +355,60 @@ export interface FusionAnalysisResponse {
   execution_mode: ExecutionMode;
   stage_latency_ms: FusionLatencyMetrics;
 }
+
+export interface HandSlotSuggestion {
+  slot: string;
+  configured_card: string;
+  suggested_card: string | null;
+  suggestion_confidence: number | null;
+  active_card: string;
+}
+
+export interface ClickLogEntry {
+  timestamp_utc: string;
+  region: string;
+  x: number;
+  y: number;
+  card: string | null;
+  command_transcript: string;
+}
+
+export interface GameStateResponse {
+  running: boolean;
+  target_url: string;
+  control_enabled: boolean;
+  calibrated: boolean;
+  browser_available: boolean;
+  image_width: number | null;
+  image_height: number | null;
+  frame_b64: string | null;
+  detections: YoloCardDetection[];
+  elixir_approximate: number | null;
+  elixir_is_approximate: boolean;
+  hand_slots: HandSlotSuggestion[];
+  whitelisted_regions: string[];
+  capture_ms: number | null;
+  vision_ms: number | null;
+  total_ms: number | null;
+  click_log: ClickLogEntry[];
+  message: string;
+}
+
+export interface GameCommandResponse {
+  status: string;
+  executed: boolean;
+  control_enabled: boolean;
+  confirmation_required: boolean;
+  original_transcript: string;
+  parsed_action: string | null;
+  card: string | null;
+  slot_used: string | null;
+  target_region: string | null;
+  elixir_approximate: number | null;
+  elixir_cost: number | null;
+  parse_ms: number;
+  total_ms: number;
+  clicks_sent: ClickLogEntry[];
+  suggested_slot_mapping: Record<string, string>;
+  message: string;
+}

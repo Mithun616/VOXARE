@@ -10,7 +10,18 @@ from typing import Deque, Dict, Optional
 
 import cv2
 import numpy as np
-from fastapi import Depends, FastAPI, File, Form, Query, Request, UploadFile
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -19,6 +30,7 @@ from starlette.concurrency import run_in_threadpool
 from backend.commands import parse_gaming_command
 from backend.config import settings
 from backend.fusion import fuse_voice_and_vision_context
+from backend.game import WebRoyaleController
 from backend.models.commands import CommandParseRequest, CommandParseResponse
 from backend.models.engine import (
     ExecutionMode,
@@ -27,6 +39,12 @@ from backend.models.engine import (
     PipelineExecuteRequest,
 )
 from backend.models.fusion import FusionAnalysisResponse
+from backend.models.game import (
+    GameCommandRequest,
+    GameCommandResponse,
+    GameControlRequest,
+    GameStateResponse,
+)
 from backend.models.speech import (
     BenchmarkResponse,
     SpeechEnginesResponse,
@@ -137,7 +155,7 @@ async def add_security_headers(request: Request, call_next):
     response.headers.setdefault("Permissions-Policy", "microphone=(self)")
     response.headers.setdefault(
         "Content-Security-Policy",
-        "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'",
+        "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws: wss:",
     )
     return response
 
@@ -185,6 +203,12 @@ def get_execution_router() -> SafeExecutionRouter:
 def get_yolo_detector() -> YoloCardDetector:
     """Share a single lazy-loaded YOLO11s ONNX detector across API requests."""
     return YoloCardDetector()
+
+
+@lru_cache(maxsize=1)
+def get_webroyale_controller() -> WebRoyaleController:
+    """Share a single Playwright live game controller (control OFF by default)."""
+    return WebRoyaleController(yolo_detector=get_yolo_detector())
 
 
 async def _read_bounded_upload(file: UploadFile) -> bytes:
@@ -689,3 +713,120 @@ async def analyze_voice_and_vision_context(
         arena_snapshot=snapshot,
         confirm_proposed=False,
     )
+
+
+# ---------------------------------------------------------------------------
+# Live Browser Game Integration (https://webroyale.dev/, Training Camp only)
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/game/status", response_model=GameStateResponse, tags=["game"])
+async def game_status(
+    controller: WebRoyaleController = Depends(get_webroyale_controller),
+) -> GameStateResponse:
+    """Return live browser status, safety control flag, deck mapping, and click log."""
+    return controller.get_status_snapshot()
+
+
+@app.post("/api/game/start", response_model=GameStateResponse, tags=["game"])
+async def game_start(
+    controller: WebRoyaleController = Depends(get_webroyale_controller),
+):
+    """Open the Playwright live browser window targeting https://webroyale.dev/."""
+    try:
+        return await controller.start()
+    except RuntimeError as exc:
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+    except Exception:
+        logger.exception("Failed to start Playwright live browser session")
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Unexpected failure starting live browser session."},
+        )
+
+
+@app.post("/api/game/stop", response_model=GameStateResponse, tags=["game"])
+async def game_stop(
+    controller: WebRoyaleController = Depends(get_webroyale_controller),
+) -> GameStateResponse:
+    """Close the Playwright live browser window and disable real control."""
+    return await controller.stop()
+
+
+@app.get("/api/game/frame", tags=["game"])
+async def game_frame(
+    controller: WebRoyaleController = Depends(get_webroyale_controller),
+):
+    """Capture and return the latest live browser screenshot as image/png."""
+    try:
+        png = await controller.get_latest_frame_png()
+    except Exception as exc:
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+    if png is None:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Live game browser is stopped. Start it via POST /api/game/start."},
+        )
+    return Response(content=png, media_type="image/png")
+
+
+@app.get("/api/game/state", response_model=GameStateResponse, tags=["game"])
+async def game_state(
+    controller: WebRoyaleController = Depends(get_webroyale_controller),
+):
+    """Capture and analyze the latest frame (YOLO boxes, approximate elixir, hand slots)."""
+    try:
+        return await controller.capture_and_analyze()
+    except Exception as exc:
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
+@app.post("/api/game/control", response_model=GameStateResponse, tags=["game"])
+async def game_control(
+    payload: GameControlRequest,
+    controller: WebRoyaleController = Depends(get_webroyale_controller),
+) -> GameStateResponse:
+    """Explicitly turn Playwright real click control ON or OFF."""
+    return controller.set_control_enabled(payload.enabled)
+
+
+@app.post("/api/game/kill", response_model=GameStateResponse, tags=["game"])
+async def game_kill(
+    controller: WebRoyaleController = Depends(get_webroyale_controller),
+) -> GameStateResponse:
+    """Instant kill switch: forces REAL_CONTROL_ENABLED to OFF immediately."""
+    return controller.kill()
+
+
+@app.post("/api/game/command", response_model=GameCommandResponse, tags=["game"])
+async def game_command(
+    payload: GameCommandRequest,
+    controller: WebRoyaleController = Depends(get_webroyale_controller),
+):
+    """Parse a finalized voice command and execute one guarded click sequence when confirmed."""
+    result = await controller.process_command(
+        transcript=payload.transcript,
+        is_final=payload.is_final,
+        confirmed=payload.confirmed,
+        accept_yolo_suggestions=payload.accept_yolo_suggestions,
+        target_override_region=payload.target_override_region,
+    )
+    if result.status == "blocked_interim":
+        return JSONResponse(status_code=400, content=result.model_dump())
+    return result
+
+
+@app.websocket("/ws/game")
+async def game_stream_ws(websocket: WebSocket) -> None:
+    """Stream live frames, YOLO detections, and approximate elixir at ~2.5 fps."""
+    await websocket.accept()
+    controller = get_webroyale_controller()
+    try:
+        while True:
+            state = await controller.capture_and_analyze()
+            await websocket.send_json(state.model_dump())
+            await asyncio.sleep(0.4)
+    except WebSocketDisconnect:
+        return
+    except Exception:
+        return
