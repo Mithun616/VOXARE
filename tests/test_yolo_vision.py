@@ -312,3 +312,38 @@ def test_real_yolo11s_onnx_inference_on_bundled_screenshots() -> None:
     res1 = detector.detect_bgr(img1, conf_threshold=0.25, iou_threshold=0.45)
     assert res1.success is True
     assert res1.detections == []
+
+
+def test_synthetic_known_box_letterbox_coordinate_restoration() -> None:
+    """Verify forward letterbox + un-padding restores exact pixel coordinates on portrait and landscape frames."""
+    names = {i: f"class_{i}" for i in range(EXPECTED_YOLO_CLASSES)}
+    names[98] = "mortar"
+
+    for orig_w, orig_h, known_box in (
+        (720, 1600, (120, 340, 360, 780)),
+        (1920, 1080, (240, 180, 780, 620)),
+    ):
+        synth = np.zeros((orig_h, orig_w, 3), dtype=np.uint8)
+        kx1, ky1, kx2, ky2 = known_box
+        cv2.rectangle(synth, (kx1, ky1), (kx2, ky2), (255, 255, 255), thickness=3)
+
+        _, transform = letterbox_bgr_to_yolo_tensor(synth, target_size=640)
+        cx_lb = ((kx1 + kx2) / 2.0) * transform.scale_x + transform.pad_left
+        cy_lb = ((ky1 + ky2) / 2.0) * transform.scale_y + transform.pad_top
+        bw_lb = (kx2 - kx1) * transform.scale_x
+        bh_lb = (ky2 - ky1) * transform.scale_y
+
+        raw = np.zeros((1, 4 + EXPECTED_YOLO_CLASSES, 1), dtype=np.float32)
+        raw[0, :4, 0] = [cx_lb, cy_lb, bw_lb, bh_lb]
+        raw[0, 4 + 98, 0] = 0.91
+
+        decoded = decode_yolo_output(raw, transform, names, conf_threshold=0.25)
+        assert len(decoded) == 1
+        assert decoded[0].class_name == "mortar"
+        assert decoded[0].confidence == pytest.approx(0.91, abs=1e-4)
+        assert (
+            decoded[0].bbox.x1,
+            decoded[0].bbox.y1,
+            decoded[0].bbox.x2,
+            decoded[0].bbox.y2,
+        ) == known_box
