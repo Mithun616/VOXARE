@@ -5,12 +5,14 @@ import * as audioRecorder from "../utils/audioRecorder";
 
 function createMockFetch(options?: {
   healthOk?: boolean;
+  visionOk?: boolean;
   arenaElixir?: number;
   pipelineExecuted?: boolean;
   blockedBySafety?: boolean;
 }) {
   const {
     healthOk = true,
+    visionOk = true,
     arenaElixir = 8.0,
     pipelineExecuted = true,
     blockedBySafety = false,
@@ -48,6 +50,34 @@ function createMockFetch(options?: {
               message: "ready",
             },
           ],
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.endsWith("/api/vision/status")) {
+      if (!visionOk) {
+        return new Response(
+          JSON.stringify({
+            available: false,
+            model: "YOLO11s",
+            model_path: "models/yolo/best.onnx",
+            provider: "unavailable",
+            num_classes: null,
+            input_size: [640, 640],
+            message: "ONNX model missing.",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          available: true,
+          model: "YOLO11s",
+          model_path: "models/yolo/best.onnx",
+          provider: "CPUExecutionProvider",
+          num_classes: 155,
+          input_size: [640, 640],
+          message: "YOLO11s ONNX ready (CPUExecutionProvider, 155 classes, 640x640).",
         }),
         { status: 200 }
       );
@@ -1711,5 +1741,87 @@ describe("VOXARE Companion Dashboard", () => {
       expect(screen.getByText(/Ready \(CPUExecutionProvider · 155 classes\)/i)).toBeInTheDocument();
     });
     expect(screen.queryByText("Checking model...")).not.toBeInTheDocument();
+  });
+
+  it("header status badge never shows green on /health alone and reflects loading, 404 missing, unavailable, and ready states", async () => {
+    let visionStep: "loading" | "missing_404" | "unavailable" | "ready" = "loading";
+    let resolveLoadingVision!: (res: Response) => void;
+    const loadingPromise = new Promise<Response>((resolve) => {
+      resolveLoadingVision = resolve;
+    });
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/health") || url.endsWith("/api/speech/engines") || url.endsWith("/api/arena/state")) {
+        return createMockFetch({ arenaElixir: 8 })(input);
+      }
+      if (url.endsWith("/api/vision/status")) {
+        if (visionStep === "loading") {
+          return loadingPromise;
+        }
+        if (visionStep === "missing_404") {
+          return new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 });
+        }
+        if (visionStep === "unavailable") {
+          return new Response(
+            JSON.stringify({
+              available: false,
+              model: "YOLO11s",
+              model_path: "models/yolo/best.onnx",
+              provider: "unavailable",
+              num_classes: null,
+              input_size: [640, 640],
+              message: "ONNX file missing.",
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            available: true,
+            model: "YOLO11s",
+            model_path: "models/yolo/best.onnx",
+            provider: "CPUExecutionProvider",
+            num_classes: 155,
+            input_size: [640, 640],
+            message: "YOLO11s ONNX ready.",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal("fetch", mockFetch);
+
+    render(<App />);
+
+    // 1. Model loading after /health OK: NOT green (status-checking)
+    const pillLoading = await screen.findByText(/Backend OK · Loading Model\.\.\./i);
+    expect(pillLoading.closest(".vx-health-pill")).toHaveClass("status-checking");
+    expect(pillLoading.closest(".vx-health-pill")).not.toHaveClass("status-connected");
+
+    // 2. Endpoint missing (404): NOT green (status-missing)
+    visionStep = "missing_404";
+    resolveLoadingVision(new Response(JSON.stringify({ detail: "Not Found" }), { status: 404 }));
+    const pillMissing = await screen.findByText(/Backend OK · Vision Route Missing \(404\)/i);
+    expect(pillMissing.closest(".vx-health-pill")).toHaveClass("status-missing");
+    expect(pillMissing.closest(".vx-health-pill")).not.toHaveClass("status-connected");
+
+    // Open settings drawer to recheck transitions cleanly
+    fireEvent.click(screen.getByRole("button", { name: /Dashboard settings/i }));
+    const refreshBtn = screen.getByRole("button", { name: /Refresh backend health check/i });
+
+    // 3. Model unavailable (available: false): NOT green (status-degraded)
+    visionStep = "unavailable";
+    fireEvent.click(refreshBtn);
+    const pillDegraded = await screen.findByText(/Backend OK · Vision Unavailable/i);
+    expect(pillDegraded.closest(".vx-health-pill")).toHaveClass("status-degraded");
+    expect(pillDegraded.closest(".vx-health-pill")).not.toHaveClass("status-connected");
+
+    // 4. Both /health and vision ready: GREEN (status-connected)
+    visionStep = "ready";
+    fireEvent.click(refreshBtn);
+    const pillReady = await screen.findByText(/Connected · Vision Ready/i);
+    expect(pillReady.closest(".vx-health-pill")).toHaveClass("status-connected");
   });
 });

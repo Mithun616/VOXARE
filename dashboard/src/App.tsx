@@ -245,9 +245,11 @@ export function App() {
           setArenaState(arenaPayload);
         }
         let visionErrorMessage: string | null = null;
+        let visionHttpStatus: number | undefined;
         if (!visionRes) {
           visionErrorMessage = "Request failed — unable to reach /api/vision/status.";
         } else if (!visionRes.ok) {
+          visionHttpStatus = visionRes.status;
           const errPayload = (await visionRes.json().catch(() => null)) as
             | { message?: string; detail?: string }
             | null;
@@ -259,8 +261,9 @@ export function App() {
         } else {
           try {
             const visionPayload = (await visionRes.json()) as YoloModelStatusResponse;
-            setVisionStatus(visionPayload);
+            setVisionStatus({ ...visionPayload, httpStatus: visionRes.status });
           } catch {
+            visionHttpStatus = visionRes.status;
             visionErrorMessage = "Invalid JSON received from /api/vision/status.";
           }
         }
@@ -273,6 +276,7 @@ export function App() {
             num_classes: null,
             input_size: [640, 640],
             message: visionErrorMessage,
+            httpStatus: visionHttpStatus,
           });
         }
 
@@ -963,6 +967,7 @@ export function App() {
           isVoiceBusy={isVoiceBusy}
           backendStatus={backendStatus}
           healthInfo={healthInfo}
+          visionStatus={visionStatus}
           lastChecked={lastChecked}
           executionMode={executionMode}
           scenarios={SAMPLE_SCENARIOS}

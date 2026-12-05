@@ -300,6 +300,7 @@ export interface YoloModelStatusResponse {
   num_classes: number | null;
   input_size: [number, number];
   message: string;
+  httpStatus?: number;
 }
 
 export interface CardDetectionResponse {

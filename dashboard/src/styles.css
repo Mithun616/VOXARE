@@ -200,6 +200,17 @@ body {
   border-color: rgba(34, 197, 94, 0.4);
 }
 
+.vx-health-pill.status-checking {
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.vx-health-pill.status-degraded {
+  color: #fed7aa;
+  border-color: rgba(249, 115, 22, 0.45);
+}
+
+.vx-health-pill.status-missing,
 .vx-health-pill.status-disconnected {
   color: #fecaca;
   border-color: rgba(239, 68, 68, 0.4);
@@ -216,6 +227,11 @@ body {
   background: var(--accent-green);
 }
 
+.status-degraded .vx-status-dot {
+  background: #f97316;
+}
+
+.status-missing .vx-status-dot,
 .status-disconnected .vx-status-dot {
   background: var(--accent-red);
 }

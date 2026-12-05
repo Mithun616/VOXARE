@@ -6,6 +6,7 @@ import type {
   HealthResponse,
   SampleScenario,
   WorkspaceView,
+  YoloModelStatusResponse,
 } from "../types/dashboard";
 
 interface HeaderProps {
@@ -14,6 +15,7 @@ interface HeaderProps {
   isVoiceBusy: boolean;
   backendStatus: BackendStatus;
   healthInfo: HealthResponse | null;
+  visionStatus: YoloModelStatusResponse | null;
   lastChecked: string | null;
   executionMode: ExecutionMode;
   scenarios: SampleScenario[];
@@ -34,6 +36,7 @@ export function Header({
   isVoiceBusy,
   backendStatus,
   healthInfo,
+  visionStatus,
   lastChecked,
   executionMode,
   scenarios,
@@ -49,12 +52,35 @@ export function Header({
 }: HeaderProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  const statusLabel =
-    backendStatus === "connected"
-      ? "Connected"
-      : backendStatus === "disconnected"
-        ? "Disconnected"
-        : "Checking...";
+  let statusClass: string;
+  let statusLabel: string;
+  let statusDetail: string;
+
+  if (backendStatus === "disconnected") {
+    statusClass = "status-disconnected";
+    statusLabel = "Disconnected (Unreachable)";
+    statusDetail = "Backend /health is unreachable.";
+  } else if (backendStatus === "checking") {
+    statusClass = "status-checking";
+    statusLabel = "Checking Backend...";
+    statusDetail = "Checking /health and /api/vision/status.";
+  } else if (visionStatus === null) {
+    statusClass = "status-checking";
+    statusLabel = "Backend OK · Loading Model...";
+    statusDetail = "Backend /health OK; waiting for /api/vision/status.";
+  } else if (!visionStatus.available) {
+    const isMissingRoute =
+      visionStatus.httpStatus === 404 || visionStatus.message.includes("HTTP 404");
+    statusClass = isMissingRoute ? "status-missing" : "status-degraded";
+    statusLabel = isMissingRoute
+      ? "Backend OK · Vision Route Missing (404)"
+      : "Backend OK · Vision Unavailable";
+    statusDetail = visionStatus.message;
+  } else {
+    statusClass = "status-connected";
+    statusLabel = "Connected · Vision Ready";
+    statusDetail = visionStatus.message;
+  }
 
   const metaText =
     backendStatus === "connected" && healthInfo
@@ -149,10 +175,10 @@ export function Header({
 
         <div className="vx-header-actions">
           <div
-            className={`vx-health-pill status-${backendStatus}`}
+            className={`vx-health-pill ${statusClass}`}
             role="status"
             aria-live="polite"
-            title={`Backend status via GET /health: ${statusLabel} (${metaText})`}
+            title={`${statusLabel} (${metaText}) — ${statusDetail}`}
           >
             <span className="vx-status-dot" />
             <span>{statusLabel}</span>
